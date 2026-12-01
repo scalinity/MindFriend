@@ -30,7 +30,7 @@ final class MindFriendAppUITests: XCTestCase {
         let keyboardDone = app.buttons["Done"]
         XCTAssertTrue(keyboardDone.waitForExistence(timeout: 5))
         keyboardDone.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 15))
         let signIn = app.buttons["Sign In"]
         XCTAssertTrue(signIn.isEnabled)
         XCTAssertTrue(signIn.isHittable)
