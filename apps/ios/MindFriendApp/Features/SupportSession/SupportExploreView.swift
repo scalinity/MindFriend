@@ -9,6 +9,7 @@ struct SupportExploreView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @ScaledMetric(relativeTo: .body) private var searchHeight: CGFloat = 44
+    @FocusState private var searchFocused: Bool
     @State private var query = ""
     @State private var activeEnrollment: ProgramEnrollment?
     @State private var circles: [FriendCircle] = []
@@ -30,14 +31,21 @@ struct SupportExploreView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(SupportTheme.textSecondary)
                         .accessibilityHidden(true)
-                    TextField("Search Explore", text: $query)
+                    TextField(text: $query, prompt: Text("Search Explore").foregroundStyle(SupportTheme.textSecondary)) {
+                        Text("Search Explore")
+                    }
                         .font(.body)
                         .frame(minHeight: searchHeight)
+                        .focused($searchFocused)
+                        .onSubmit { searchFocused = false }
                         .submitLabel(.search)
                         .autocorrectionDisabled()
                         .accessibilityLabel("Search Explore")
                     if !query.isEmpty {
-                        Button { query = "" } label: {
+                        Button {
+                            query = ""
+                            searchFocused = false
+                        } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
                         }

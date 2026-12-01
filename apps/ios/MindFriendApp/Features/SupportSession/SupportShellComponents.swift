@@ -1103,7 +1103,8 @@ struct SupportRowLabel: View {
     var area: SupportTheme.Area?
     var onTint = false
 
-    init(_ destination: SupportDestination) {
+    init(_ destination: SupportDestination, onTint: Bool = false) {
+        self.onTint = onTint
         title = destination.title
         subtitle = destination.subtitle
         icon = destination.icon

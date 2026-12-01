@@ -733,6 +733,40 @@ final class SupportSessionFlowUITests: XCTestCase {
         XCTAssertFalse(welcome.exists)
     }
 
+    func testExploreSearchAndProgressHeadingScaleAtLargestTextSize() throws {
+        continueAfterFailure = false
+        var regularFieldHeight: CGFloat = 0
+        var regularHeadingHeight: CGFloat = 0
+        for size in ["large", "accessibility5"] {
+            let app = launch(size: size)
+            open("Explore", in: app)
+            let field = app.textFields["Search Explore"]
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            if size == "large" {
+                regularFieldHeight = field.frame.height
+            } else {
+                XCTAssertGreaterThan(field.frame.height, regularFieldHeight * 1.5)
+                capture("Explore search at largest text size", app: app)
+            }
+            field.tap()
+            field.typeText("coping")
+            XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "Coping kits")).firstMatch.waitForExistence(timeout: 8))
+            let clear = app.buttons["Clear search"]
+            XCTAssertTrue(clear.isHittable)
+            clear.tap()
+            open("You", in: app)
+            let heading = app.staticTexts["Progress"].firstMatch
+            XCTAssertTrue(reveal(heading, in: app))
+            if size == "large" {
+                regularHeadingHeight = heading.frame.height
+            } else {
+                XCTAssertGreaterThan(heading.frame.height, regularHeadingHeight * 1.5)
+                capture("You progress at largest text size", app: app)
+            }
+            app.terminate()
+        }
+    }
+
     func testEveryDestinationAtEveryTextSize() throws {
         continueAfterFailure = false
         let appearance = ProcessInfo.processInfo.environment["SUPPORT_APPEARANCE"] ?? "light"

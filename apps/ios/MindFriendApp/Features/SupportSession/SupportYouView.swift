@@ -229,7 +229,7 @@ struct SupportYouView: View {
     private func pinnableRow(_ destination: SupportDestination) -> some View {
         Button { navigator.youPath.append(destination) } label: {
             HStack {
-                SupportRowLabel(destination)
+                SupportRowLabel(destination, onTint: true)
                 Spacer(minLength: SupportTheme.Spacing.s)
                 if pins.isPinned(destination) {
                     Image(systemName: "pin.fill").foregroundStyle(SupportTheme.accent)
