@@ -8,6 +8,7 @@ struct SupportExploreView: View {
     @EnvironmentObject private var pins: SupportPinStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    @ScaledMetric(relativeTo: .body) private var searchHeight: CGFloat = 44
     @State private var query = ""
     @State private var activeEnrollment: ProgramEnrollment?
     @State private var circles: [FriendCircle] = []
@@ -25,24 +26,48 @@ struct SupportExploreView: View {
     var body: some View {
         NavigationStack(path: $navigator.explorePath) {
             List {
+                HStack(spacing: SupportTheme.Spacing.s) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(SupportTheme.textSecondary)
+                        .accessibilityHidden(true)
+                    TextField("Search Explore", text: $query)
+                        .font(.body)
+                        .frame(minHeight: searchHeight)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Search Explore")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .font(.body)
+                .frame(minHeight: SupportTheme.minimumTarget)
+                .listRowBackground(SupportTheme.surface)
                 if isSearching {
                     searchResults
                 } else {
+                    categorySection
+                    suggestedSection
                     Section("Try one small thing") {
                         ForEach(SupportActivityTemplateKey.allCases, id: \.self) { template in
                             SupportActivityChoiceButton(template: template, origin: .explore)
                         }
                     }
                     .listRowBackground(SupportTheme.surface)
-                    suggestedSection
-                    categorySection
                     activeProgramSection
                 }
             }
+            .padding(.bottom, SupportTheme.Spacing.xxs)
+            .background(SupportTheme.canvas)
+            .scrollDismissesKeyboard(.interactively)
             .supportScreen()
 
             .navigationTitle(SupportShellTab.explore.title)
-            .searchable(text: $query, prompt: Text("Search practices, programs, and people"))
             .navigationDestination(for: SupportDestination.self) { destination in
                 SupportDestinationView(destination: destination)
             }
@@ -110,7 +135,7 @@ struct SupportExploreView: View {
     }
 
     private var categorySection: some View {
-        Section("Browse by category") {
+        Section {
             // A two-by-two grid: tiles in a row share its height, and titles wrap instead of clipping.
             // At accessibility sizes the same tiles stack; AnyLayout keeps their identity across the change.
             let layout = dynamicTypeSize.isAccessibilitySize
@@ -128,6 +153,12 @@ struct SupportExploreView: View {
             }
             .listRowInsets(EdgeInsets(top: SupportTheme.Spacing.xs, leading: 0, bottom: SupportTheme.Spacing.xs, trailing: 0))
             .listRowBackground(SupportTheme.canvas)
+        } header: {
+            Text("Browse by category")
+                .font(.headline)
+                .foregroundStyle(SupportTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -624,7 +655,11 @@ struct SupportBuddyHub: View {
     @EnvironmentObject private var container: DependencyContainer
     @State private var buddy: BuddyWidgetData?
     @State private var state = HubLoad.loading
-    @State private var showInvite = false
+    private enum Form: String, Identifiable {
+        case invite, join
+        var id: String { rawValue }
+    }
+    @State private var form: Form?
     @State private var retry = UUID()
 
     var body: some View {
@@ -640,7 +675,9 @@ struct SupportBuddyHub: View {
                         // Encouragement is only sent when the person taps the widget's own button.
                         BuddyWidget(buddyData: buddy, onSendEncouragement: { sendEncouragement(buddy) })
                     } else {
-                        InviteBuddyPrompt(onTap: { showInvite = true })
+                        InviteBuddyPrompt(onTap: { form = .invite })
+                        Button("Enter a buddy code") { form = .join }
+                            .buttonStyle(.supportSecondary)
                     }
                 }
             }
@@ -651,8 +688,8 @@ struct SupportBuddyHub: View {
         .navigationTitle(SupportDestination.buddy.title)
         .navigationBarTitleDisplayMode(.inline)
         // Joining a friend's code in the sheet creates the buddy; reload so the hub shows it.
-        .sheet(isPresented: $showInvite, onDismiss: { retry = UUID() }) {
-            InviteBuddySheet().environmentObject(container)
+        .sheet(item: $form, onDismiss: { retry = UUID() }) { form in
+            InviteBuddySheet(joining: form == .join).environmentObject(container)
         }
         .task(id: retry) { await load() }
     }

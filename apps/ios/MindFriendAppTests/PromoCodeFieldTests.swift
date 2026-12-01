@@ -161,20 +161,15 @@ final class PromoCodeFieldTests: XCTestCase {
 
     // MARK: - Error Message Tests
 
-    func testErrorMessageDisplaysForInvalidCode() throws {
+    func testErrorMessageDisplaysForInvalidCode() async throws {
         code = "INVALID123"
         billingService.shouldFailValidation = true
-
-        // Simulate validate action
-        Task {
-            do {
-                _ = try await billingService.validatePromoCode(code)
-            } catch {
-                // Error caught as expected
-            }
+        do {
+            _ = try await billingService.validatePromoCode(code)
+            XCTFail("An invalid promo code must be rejected")
+        } catch let error as BillingError {
+            XCTAssertEqual(error, .invalidPromoCode)
         }
-
-        XCTAssertTrue(code.count > 0)
     }
 
     func testErrorMessageDisplaysForExpiredCode() {

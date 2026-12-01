@@ -105,6 +105,16 @@ extension Constants {
     }
 }
 
+// MARK: - Feature Availability
+
+extension Constants {
+    /// New therapist invitations cannot complete yet: production has no `therapist-accept`
+    /// function, no `/therapist/accept` page, no therapist accounts and no email sender
+    /// (docs/RELEASE_2_0_0.md). Existing connections and pending invites are unaffected.
+    /// Turn this on only after those are deployed.
+    static let therapistInvitesAvailable = false
+}
+
 // MARK: - Analytics Event Names
 
 extension Constants {

@@ -46,7 +46,7 @@ private final class SupportFixtureURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        // One read-only preview fixture. No generate response, provider, account write or network is available.
+        // All fixture responses stay inside this URLProtocol.
         var requestData = request.httpBody ?? Data()
         if requestData.isEmpty, let stream = request.httpBodyStream {
             stream.open()
@@ -58,7 +58,16 @@ private final class SupportFixtureURLProtocol: URLProtocol {
                 requestData.append(buffer, count: count)
             }
         }
-        let operation = (try? JSONSerialization.jsonObject(with: requestData) as? [String: Any])?["op"] as? String
+        let requestBody = (try? JSONSerialization.jsonObject(with: requestData)) as? [String: Any]
+        if SupportSessionUIFixture.value(after: "--support-fixture-screen") == "coping-kits",
+           let body = kitResponse(path: request.url?.path ?? "", requestBody: requestBody) {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200,
+                httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        let operation = requestBody?["op"] as? String
         if request.url?.host == "support-suggestions.fixture.invalid", operation == "prepare" {
             let text = SupportSessionUIFixture.memoryPreviewText
             let body: [String: Any] = ["ok": true, "op": "prepare",
@@ -81,11 +90,34 @@ private final class SupportFixtureURLProtocol: URLProtocol {
         }
         client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
+    // A one-step synthetic kit uses the same list, detail and tracking envelopes as the service.
+    private func kitResponse(path: String, requestBody: [String: Any]?) -> Any? {
+        let kit = "f0000000-0000-4000-8000-000000000011"
+        let run = "f0000000-0000-4000-8000-000000000012"
+        if path.hasSuffix("/get-coping-kits") {
+            return ["kits": [["id": kit, "title": "Grounding practice", "description": "Take a moment to look around.",
+                              "context_tag": "anxiety", "estimated_minutes": 1, "is_premium": false, "steps_count": 1]],
+                    "active_progress_kits": []] as [String: Any]
+        }
+        if path.hasSuffix("/rest/v1/coping_kits") {
+            return [["id": kit, "steps": [["type": "grounding", "prompt": "Name one thing you can see."]]]]
+        }
+        guard path.hasSuffix("/track-coping-kit"), requestBody?["kit_id"] as? String == kit else { return nil }
+        switch requestBody?["action"] as? String {
+        case "start": return ["success": true, "progress_id": run] as [String: Any]
+        case "step_complete" where requestBody?["progress_id"] as? String == run && requestBody?["step_index"] as? Int == 0:
+            return ["success": true, "step": ["success": true, "next_step_index": 1, "is_complete": true]] as [String: Any]
+        case "complete" where requestBody?["progress_id"] as? String == run:
+            return ["success": true, "complete": ["success": true, "xp_awarded": 10, "streak_incremented": false]] as [String: Any]
+        default: return nil
+        }
+    }
+
     override func stopLoading() {}
 }
 
 struct SupportSessionUIFixtureView: View {
-    @EnvironmentObject private var appState: AppState
+    @StateObject private var appState = AppState()
     @EnvironmentObject private var container: DependencyContainer
     @State private var coordinator: SupportSessionCoordinator?
     @State private var error: String?
@@ -105,6 +137,7 @@ struct SupportSessionUIFixtureView: View {
             else if let error { Text(error).padding() }
             else { ProgressView("Preparing synthetic journal") }
         }
+        .environmentObject(appState)
         .dynamicTypeSize(SupportSessionUIFixture.textSizeRange)
         .overlay(alignment: .topTrailing) {
             SupportFixtureAppearanceLabel()
@@ -126,6 +159,12 @@ struct SupportSessionUIFixtureView: View {
                     email: nil, avatarUrl: nil, timezone: "America/New_York", createdAt: nil, onboardingCompletedAt: Date(),
                     stats: nil, settings: nil, entitlements: .init(subscriptionTier: "free", premiumExpiresAt: nil, features: [:]), badges: nil)
                 appState.setAuthenticated(user: user)
+                if SupportSessionUIFixture.value(after: "--support-fixture-screen") == "returning" {
+                    try await appState.prepareWelcomeBack(for: user.id, readAbsence: {
+                        AbsenceSummary(absenceDays: 5, lapseTier: .briefBreak, hugsReceived: 1,
+                                       circlePosts: 0, friendMilestones: [])
+                    }, recordVisit: { SessionStartResult(previousAbsenceDays: 5, lapseTier: .briefBreak, isReturning: true) })
+                }
                 var cloud: SupportSessionCloudService?
                 if SupportSessionUIFixture.value(after: "--support-fixture-screen") == "memory-suggestions" {
                     _ = try await value.repository.createSession(epoch: value.identity.epochID, id: SupportSessionUIFixture.memorySessionID,

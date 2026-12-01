@@ -1,184 +1,193 @@
 import Foundation
+import Functions
 import Supabase
+
+// MARK: - Coping Kit Service Contract
+
+/// What the Coping Kits screens need from the server. The view model depends on this, not on
+/// Supabase, so its transitions are testable without a network.
+@MainActor
+protocol CopingKitServing: AnyObject {
+    func fetchCatalog() async throws -> GetCopingKitsResponse
+    /// Reads one kit's steps (the deployed catalog lists kits without them).
+    func fetchSteps(kitId: String) async throws -> [CopingKitStep]
+    func startKit(kitId: String) async throws -> TrackSuccessResponse
+    func completeStep(kitId: String, progressId: String, stepIndex: Int, result: [String: String]?) async throws -> StepCompleteResult
+    func completeKit(kitId: String, progressId: String) async throws -> KitCompletionResult
+    /// Discards the saved progress for a kit.
+    func discardProgress(kitId: String, progressId: String) async throws
+    func setPinned(kitId: String, pinned: Bool) async throws
+    func submitFeedback(kitId: String, helpful: Bool, comment: String?) async throws
+}
 
 // MARK: - Coping Kit Service
 
 @MainActor
-final class CopingKitService: ObservableObject {
+final class CopingKitService: CopingKitServing {
     private let supabase: SupabaseClient
 
     init(supabase: SupabaseClient) {
         self.supabase = supabase
     }
 
-    // MARK: - Fetch Kits
+    // MARK: Catalog
 
-    func fetchKits(contextTag: CopingKitContextTag? = nil) async throws -> [CopingKit] {
-        var params: [String: String] = [:]
-        if let context = contextTag {
-            params["context_tag"] = context.rawValue
+    func fetchCatalog() async throws -> GetCopingKitsResponse {
+        do {
+            let emptyParams: [String: String] = [:]
+            return try await supabase.functions.invoke(
+                "get-coping-kits",
+                options: FunctionInvokeOptions(body: emptyParams),
+                decoder: CopingKitTimestamp.decoder
+            )
+        } catch {
+            throw CopingKitError.from(error)
         }
+    }
 
-        let apiResponse: GetCopingKitsResponse = try await supabase.functions.invoke(
-            "get-coping-kits",
-            options: FunctionInvokeOptions(body: params)
+    func fetchSteps(kitId: String) async throws -> [CopingKitStep] {
+        do {
+            let rows: [CopingKitStepsRow] = try await supabase
+                .from("coping_kits")
+                .select("id, steps")
+                .eq("id", value: kitId)
+                .limit(1)
+                .execute()
+                .value
+            guard let row = rows.first else { throw CopingKitError.notFound }
+            return row.steps
+        } catch {
+            throw CopingKitError.from(error)
+        }
+    }
+
+    // MARK: Track (start / step / complete / discard)
+
+    /// The server keeps one progress row per user and kit, so every track call is addressed by kit id.
+    func startKit(kitId: String) async throws -> TrackSuccessResponse {
+        try await track(TrackCopingKitRequest(kitId: kitId, action: .start, stepIndex: nil, stepResult: nil, feedback: nil),
+                            as: TrackSuccessResponse.self)
+    }
+
+    func completeStep(kitId: String, progressId: String, stepIndex: Int, result: [String: String]?) async throws -> StepCompleteResult {
+        let response = try await track(
+            TrackCopingKitRequest(kitId: kitId, action: .stepComplete, stepIndex: stepIndex, stepResult: result, feedback: nil, progressId: progressId),
+            as: StepCompleteSuccessResponse.self
         )
-        return apiResponse.kits
+        return response.step
     }
 
-    // MARK: - Fetch Active Progress
-
-    func fetchActiveProgress() async throws -> [KitProgress] {
-        let emptyParams: [String: String] = [:]
-        let apiResponse: GetCopingKitsResponse = try await supabase.functions.invoke(
-            "get-coping-kits",
-            options: FunctionInvokeOptions(body: emptyParams)
+    func completeKit(kitId: String, progressId: String) async throws -> KitCompletionResult {
+        let response = try await track(
+            TrackCopingKitRequest(kitId: kitId, action: .complete, stepIndex: nil, stepResult: nil, feedback: nil, progressId: progressId),
+            as: CompleteSuccessResponse.self
         )
-        return apiResponse.activeProgressKits
+        return response.complete
     }
 
-    // MARK: - Start Kit
-
-    func startKit(kitId: String) async throws -> String {
-        let requestBody = TrackCopingKitRequest(
-            kitId: kitId,
-            action: .start,
-            stepIndex: nil,
-            stepResult: nil,
-            feedback: nil
-        )
-
-        return try await sendTrackRequest(requestBody)
+    func discardProgress(kitId: String, progressId: String) async throws {
+        _ = try await track(TrackCopingKitRequest(kitId: kitId, action: .cancel, stepIndex: nil, stepResult: nil, feedback: nil, progressId: progressId),
+                            as: TrackAckResponse.self)
     }
 
-    // MARK: - Complete Step
+    // MARK: Pin (user_coping_kits, owner-scoped by RLS)
 
-    func completeStep(
-        progressId: String,
-        stepIndex: Int,
-        result: [String: String]? = nil
-    ) async throws -> StepCompleteResult {
-        let requestBody = TrackCopingKitRequest(
-            kitId: progressId,
-            action: .stepComplete,
-            stepIndex: stepIndex,
-            stepResult: result,
-            feedback: nil
-        )
-
-        return try await sendStepCompleteRequest(requestBody)
+    func setPinned(kitId: String, pinned: Bool) async throws {
+        do {
+            try await supabase
+                .rpc("set_coping_kit_pin", params: CopingKitPinRequest(kitId: kitId, pinned: pinned))
+                .execute()
+        } catch {
+            throw CopingKitError.from(error)
+        }
     }
 
-    // MARK: - Complete Kit
+    // MARK: Feedback (kit_feedback, owner-scoped by RLS)
 
-    func completeKit(progressId: String, feedback: KitFeedbackRequest? = nil) async throws -> KitCompletionResult {
-        let requestBody = TrackCopingKitRequest(
-            kitId: progressId,
-            action: .complete,
-            stepIndex: nil,
-            stepResult: nil,
-            feedback: feedback
-        )
-
-        return try await sendCompleteRequest(requestBody)
-    }
-
-    // MARK: - Cancel Kit
-
-    func cancelKit(progressId: String) async throws {
-        let requestBody = TrackCopingKitRequest(
-            kitId: progressId,
-            action: .cancel,
-            stepIndex: nil,
-            stepResult: nil,
-            feedback: nil
-        )
-
-        _ = try await sendTrackRequest(requestBody)
-    }
-
-    // MARK: - Toggle Pin
-
-    func togglePin(kitId: String, pinned: Bool) async throws {
-        // This would typically be a separate API call, but for now
-        // we just track it locally. In production, add a dedicated endpoint.
-        // For now, we can use a mock or skip this implementation.
-        // TODO: Implement dedicated toggle-pin endpoint
-    }
-
-    // MARK: - Submit Feedback
-
+    /// Written on its own: it never calls `complete` again, so it cannot touch progress, XP or streaks.
     func submitFeedback(kitId: String, helpful: Bool, comment: String?) async throws {
-        let feedback = KitFeedbackRequest(helpful: helpful, comment: comment)
-        let requestBody = TrackCopingKitRequest(
-            kitId: kitId,
-            action: .complete,
-            stepIndex: nil,
-            stepResult: nil,
-            feedback: feedback
-        )
-
-        _ = try await sendCompleteRequest(requestBody)
+        do {
+            let userId = try await supabase.auth.session.user.id.uuidString
+            let trimmed = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await supabase
+                .from("kit_feedback")
+                .insert(CopingKitFeedbackRow(userId: userId, kitId: kitId, helpful: helpful,
+                                             comment: (trimmed?.isEmpty ?? true) ? nil : trimmed))
+                .execute()
+        } catch {
+            throw CopingKitError.from(error)
+        }
     }
 
-    // MARK: - Private Helpers
+    // MARK: Private
 
-    private func sendTrackRequest(_ request: TrackCopingKitRequest) async throws -> String {
-        let successResponse: TrackSuccessResponse = try await supabase.functions.invoke(
-            "track-coping-kit",
-            options: FunctionInvokeOptions(body: request)
-        )
-        return successResponse.progressId ?? ""
-    }
-
-    private func sendStepCompleteRequest(_ request: TrackCopingKitRequest) async throws -> StepCompleteResult {
-        let stepResponse: StepCompleteSuccessResponse = try await supabase.functions.invoke(
-            "track-coping-kit",
-            options: FunctionInvokeOptions(body: request)
-        )
-        return stepResponse.step
-    }
-
-    private func sendCompleteRequest(_ request: TrackCopingKitRequest) async throws -> KitCompletionResult {
-        let completeResponse: CompleteSuccessResponse = try await supabase.functions.invoke(
-            "track-coping-kit",
-            options: FunctionInvokeOptions(body: request)
-        )
-        return completeResponse.complete
+    private func track<Response: Decodable>(_ request: TrackCopingKitRequest, as: Response.Type) async throws -> Response {
+        do {
+            return try await supabase.functions.invoke(
+                "track-coping-kit",
+                options: FunctionInvokeOptions(body: request),
+                decoder: CopingKitTimestamp.decoder
+            )
+        } catch {
+            throw CopingKitError.from(error)
+        }
     }
 }
 
 // MARK: - Error Types
 
-enum CopingKitError: LocalizedError {
+enum CopingKitError: LocalizedError, Equatable {
     case invalidResponse
     case serverError(statusCode: Int)
     case apiError(message: String, code: String?)
     case notFound
     case unauthorized
     case premiumRequired
+    case offline
 
     var errorDescription: String? {
         switch self {
         case .invalidResponse:
-            return "Invalid server response"
+            return "Coping Kits sent something the app couldn't read. Please try again."
         case .serverError(let statusCode):
-            return "Server error: \(statusCode)"
+            return "Coping Kits had a problem (code \(statusCode)). Please try again."
         case .apiError(let message, _):
             return message
         case .notFound:
-            return "Kit not found"
+            return "That kit isn't available any more."
         case .unauthorized:
-            return "Unauthorized"
+            return "Please sign in again to use Coping Kits."
         case .premiumRequired:
-            return "Premium subscription required"
+            return "This kit is part of Premium."
+        case .offline:
+            return "Couldn't reach Coping Kits. Check your connection and try again."
         }
+    }
+
+    /// Maps what the transport throws to an error that tells the truth about what went wrong.
+    static func from(_ error: Error) -> CopingKitError {
+        if let known = error as? CopingKitError { return known }
+        if error is URLError { return .offline }
+        if error is DecodingError { return .invalidResponse }
+        if let function = error as? FunctionsError, case let .httpError(code, data) = function {
+            let body = try? JSONDecoder().decode(CopingKitErrorResponse.self, from: data)
+            if body?.code == "PREMIUM_REQUIRED" { return .premiumRequired }
+            switch code {
+            case 401: return .unauthorized
+            case 404: return .notFound
+            case 403 where body == nil: return .unauthorized
+            default:
+                if let body { return .apiError(message: body.error, code: body.code) }
+                return .serverError(statusCode: code)
+            }
+        }
+        return .apiError(message: error.localizedDescription, code: nil)
     }
 }
 
 // MARK: - Response Types
 
-struct CopingKitErrorResponse: Codable {
+struct CopingKitErrorResponse: Codable, Equatable {
     let error: String
     let code: String?
 }
@@ -195,10 +204,15 @@ struct TrackSuccessResponse: Codable {
     }
 }
 
+/// `cancel` answers `{ success, message }`.
+struct TrackAckResponse: Codable {
+    let success: Bool
+}
+
 struct ActiveProgressInfo: Codable {
     let currentStepIndex: Int
     let totalSteps: Int
-    let expiresAt: String
+    let expiresAt: Date
 
     enum CodingKeys: String, CodingKey {
         case currentStepIndex = "current_step_index"

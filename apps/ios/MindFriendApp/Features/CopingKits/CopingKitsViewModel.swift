@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import Supabase
 
 // MARK: - Coping Kit View Model
 
@@ -10,324 +9,325 @@ final class CopingKitsViewModel: ObservableObject {
 
     @Published var availableKits: [CopingKit] = []
     @Published var activeProgress: [KitProgress] = []
-    @Published var selectedKit: CopingKit?
-    @Published var currentStepIndex: Int = 0
+    @Published private(set) var selectedKit: CopingKit?
+    @Published private(set) var currentStepIndex: Int = 0
     @Published var isLoading = false
-    @Published var isCompleting = false
+    /// True while a start, step, complete, discard or pin request is in flight. Every action
+    /// ignores taps while it is set, so a double tap sends one request.
+    @Published private(set) var isCompleting = false
+    @Published private(set) var isHydrating = false
     @Published var error: CopingKitError?
     @Published var showError = false
-    @Published var completionResult: KitCompletionResult?
-    @Published var showCompletion = false
+    @Published private(set) var completionResult: KitCompletionResult?
+    @Published private(set) var showCompletion = false
     @Published var showPremiumUpgrade = false
 
     // MARK: - Private Properties
 
-    private let service: CopingKitService
-    private var currentProgressId: String?
+    private let service: CopingKitServing
+    /// Reads the app's live premium entitlement. Set by the screen from `AppState`; fails closed.
+    var isPremiumUnlocked: () -> Bool
+    /// Id of the kit with a server-side session in this sheet. The server keeps one progress row per
+    /// user and kit, so step, complete and discard calls are addressed by kit id.
+    private var activeKitId: String?
+    private var activeRunID: String?
+    /// Bumped on every selection and exit; a response that arrives for an older selection is dropped.
+    private var selectionToken = 0
 
     // MARK: - Computed Properties
 
     var currentStep: CopingKitStep? {
         guard let kit = selectedKit,
-              currentStepIndex < kit.steps.count else {
+              currentStepIndex >= 0, currentStepIndex < kit.steps.count else {
             return nil
         }
         return kit.steps[currentStepIndex]
     }
 
     var progressPercentage: Double {
-        guard let kit = selectedKit else { return 0 }
-        guard kit.stepsCount > 0 else { return 0 }
-        return Double(currentStepIndex) / Double(kit.stepsCount)
+        guard let kit = selectedKit, kit.stepsCount > 0 else { return 0 }
+        return min(1, max(0, Double(currentStepIndex) / Double(kit.stepsCount)))
     }
 
     var isKitComplete: Bool {
-        guard let kit = selectedKit else { return false }
+        guard let kit = selectedKit, kit.isPlayable else { return false }
         return currentStepIndex >= kit.stepsCount
     }
 
     var hasActiveSession: Bool {
-        currentProgressId != nil
-    }
-
-    var stepsRemaining: Int {
-        guard let kit = selectedKit else { return 0 }
-        return max(0, kit.stepsCount - currentStepIndex)
+        guard let id = activeKitId else { return false }
+        return id == selectedKit?.id
     }
 
     // MARK: - Initialization
 
-    init(service: CopingKitService) {
+    init(service: CopingKitServing, isPremiumUnlocked: @escaping () -> Bool = { false }) {
         self.service = service
+        self.isPremiumUnlocked = isPremiumUnlocked
     }
 
-    // MARK: - Public Methods
+    // MARK: - Catalog
 
     func loadKits() async {
         isLoading = true
         error = nil
+        showError = false
+        defer { isLoading = false }
 
         do {
-            async let kitsTask = service.fetchKits()
-            async let progressTask = service.fetchActiveProgress()
-
-            let (kits, progress) = try await (kitsTask, progressTask)
-
-            availableKits = kits
-            activeProgress = progress
-        } catch let copingError as CopingKitError {
-            error = copingError
-            showError = true
+            let catalog = try await service.fetchCatalog()
+            availableKits = catalog.kits
+            activeProgress = catalog.activeProgressKits.filter { !$0.isExpired }
         } catch {
-            self.error = .serverError(statusCode: 0)
-            showError = true
+            report(error)
         }
-
-        isLoading = false
     }
 
-    func selectKit(_ kit: CopingKit) {
-        // Check if premium and handle upgrade
-        if kit.isPremium {
+    // MARK: - Selection
+
+    /// Opens a kit. A kit with saved progress resumes where it was; any session from a previously
+    /// opened kit is dropped first, so starting B after swiping A away always uses B.
+    func selectKit(_ kit: CopingKit) async {
+        if kit.isPremium && !isPremiumUnlocked() {
             showPremiumUpgrade = true
             return
         }
 
+        resetSession()
+        selectionToken += 1
+        let token = selectionToken
         selectedKit = kit
-        currentStepIndex = 0
-    }
 
-    func resumeKit(_ progress: KitProgress) async {
-        // Find the kit in available kits or fetch fresh
-        if let kit = availableKits.first(where: { $0.id == progress.kitId }) {
-            selectedKit = kit
-            currentStepIndex = progress.currentStepIndex
-        } else {
-            // Reload to get fresh data
-            await loadKits()
-            if let kit = availableKits.first(where: { $0.id == progress.kitId }) {
-                selectedKit = kit
-                currentStepIndex = progress.currentStepIndex
+        if let saved = activeProgress.first(where: { $0.kitId == kit.id && !$0.isExpired }) {
+            currentStepIndex = Self.clamp(saved.currentStepIndex, to: kit.stepsCount > 0 ? kit.stepsCount : saved.totalSteps)
+            // Older catalogs omit the run ID; opening Start against the upgraded service resumes
+            // the existing run and returns its durable identity and saved step.
+            if saved.id != saved.kitId {
+                activeKitId = kit.id
+                activeRunID = saved.id
             }
         }
 
-        // Set progress ID for tracking
-        // Note: The progress ID would come from the API, stored in activeProgress
-        currentProgressId = progress.kitId
+        guard !kit.isPlayable else { return }
+
+        isHydrating = true
+        defer { if token == selectionToken { isHydrating = false } }
+        do {
+            let steps = try await service.fetchSteps(kitId: kit.id)
+            guard token == selectionToken else { return }
+            let hydrated = kit.withSteps(steps)
+            selectedKit = hydrated
+            if let index = availableKits.firstIndex(where: { $0.id == kit.id }) {
+                availableKits[index] = hydrated
+            }
+            if activeKitId == kit.id {
+                currentStepIndex = Self.clamp(currentStepIndex, to: hydrated.stepsCount)
+            }
+        } catch {
+            guard token == selectionToken else { return }
+            report(error)
+        }
     }
 
+    /// Reopens the kit behind a "Continue where you left off" row.
+    func resumeKit(_ progress: KitProgress) async {
+        if !availableKits.contains(where: { $0.id == progress.kitId }) {
+            await loadKits()
+        }
+        guard let kit = availableKits.first(where: { $0.id == progress.kitId }) else {
+            // Never open an empty sheet for a kit that is gone from the catalog.
+            error = .notFound
+            showError = true
+            return
+        }
+        await selectKit(kit)
+    }
+
+    // MARK: - Playing
+
     func startKit() async {
-        guard let kit = selectedKit else { return }
+        guard let kit = selectedKit, kit.isPlayable, !hasActiveSession, !isCompleting else { return }
+        let token = selectionToken
+        isCompleting = true
+        defer { isCompleting = false }
 
         do {
-            let progressId = try await service.startKit(kitId: kit.id)
-            currentProgressId = progressId
-            currentStepIndex = 0
-        } catch let copingError as CopingKitError {
-            error = copingError
-            showError = true
+            let response = try await service.startKit(kitId: kit.id)
+            guard token == selectionToken else { return }
+            guard response.success, let run = response.progressId else { throw CopingKitError.invalidResponse }
+            activeKitId = kit.id
+            activeRunID = run
+            currentStepIndex = Self.clamp(response.activeProgress?.currentStepIndex ?? 0, to: kit.stepsCount)
         } catch {
-            self.error = .serverError(statusCode: 0)
-            showError = true
+            guard token == selectionToken else { return }
+            report(error)
         }
     }
 
     func nextStep(result: [String: String]? = nil) async {
-        guard let _ = selectedKit,
-              let progressId = currentProgressId else { return }
-
+        guard let kit = selectedKit, let run = activeRunID, hasActiveSession, !isCompleting else { return }
+        guard currentStepIndex < kit.stepsCount else {
+            // Already past the last step (a retry after a failed completion).
+            await completeKit()
+            return
+        }
+        let token = selectionToken
         isCompleting = true
+        defer { isCompleting = false }
 
         do {
             let stepResult = try await service.completeStep(
-                progressId: progressId,
-                stepIndex: currentStepIndex,
+                kitId: kit.id, progressId: run,
+                stepIndex: Self.clamp(currentStepIndex, to: kit.stepsCount - 1),
                 result: result
             )
-
-            if stepResult.isComplete {
-                // Kit complete - trigger completion flow
-                await completeKit()
-            } else {
-                currentStepIndex = stepResult.nextStepIndex
+            guard token == selectionToken else { return }
+            // Always forward, never past the end, whatever index the server reports.
+            let next = Self.clamp(max(stepResult.nextStepIndex, currentStepIndex + 1), to: kit.stepsCount)
+            currentStepIndex = next
+            if stepResult.isComplete || next >= kit.stepsCount {
+                currentStepIndex = kit.stepsCount
+                await finishKit(kit)
             }
-        } catch let copingError as CopingKitError {
-            error = copingError
-            showError = true
         } catch {
-            self.error = .serverError(statusCode: 0)
-            showError = true
+            guard token == selectionToken else { return }
+            report(error)
         }
-
-        isCompleting = false
     }
 
-    func completeKit(feedback: KitFeedbackRequest? = nil) async {
-        guard let progressId = currentProgressId else { return }
-
+    /// Completes a kit whose steps are all done.
+    func completeKit() async {
+        guard let kit = selectedKit, hasActiveSession, isKitComplete, !isCompleting else { return }
+        let token = selectionToken
         isCompleting = true
+        defer { isCompleting = false }
+        await finishKit(kit, token: token)
+    }
 
+    private func finishKit(_ kit: CopingKit, token: Int? = nil) async {
+        let token = token ?? selectionToken
         do {
-            let result = try await service.completeKit(
-                progressId: progressId,
-                feedback: feedback
-            )
-
+            guard let run = activeRunID else { return }
+            let result = try await service.completeKit(kitId: kit.id, progressId: run)
+            guard token == selectionToken else { return }
             completionResult = result
             showCompletion = true
-            currentProgressId = nil
-
-            // Refresh data after completion
-            await loadKits()
-        } catch let copingError as CopingKitError {
-            error = copingError
-            showError = true
-        } catch {
-            self.error = .serverError(statusCode: 0)
-            showError = true
-        }
-
-        isCompleting = false
-    }
-
-    func cancelKit() async {
-        guard let progressId = currentProgressId else { return }
-
-        do {
-            try await service.cancelKit(progressId: progressId)
-        } catch {
-            // Silently fail - the session will expire anyway
-            print("Failed to cancel kit: \(error)")
-        }
-
-        currentProgressId = nil
-        selectedKit = nil
-        currentStepIndex = 0
-    }
-
-    func togglePin(_ kit: CopingKit) async {
-        guard let currentState = kit.userState else { return }
-
-        do {
-            try await service.togglePin(kitId: kit.id, pinned: !currentState.pinned)
-
-            // Update local state
-            if let index = availableKits.firstIndex(where: { $0.id == kit.id }) {
-                availableKits[index].userState = CopingKitUserState(
-                    pinned: !currentState.pinned,
-                    lastUsedAt: currentState.lastUsedAt,
-                    totalUses: currentState.totalUses,
-                    hasActiveProgress: currentState.hasActiveProgress
-                )
+            activeKitId = nil
+            activeProgress.removeAll { $0.kitId == kit.id }
+            // Refresh in the background of the result screen; failure here must not hide the result.
+            if let catalog = try? await service.fetchCatalog() {
+                availableKits = catalog.kits.map { fresh in
+                    // Keep steps already read for a kit the refreshed catalog lists without them.
+                    fresh.isPlayable ? fresh : (availableKits.first { $0.id == fresh.id && $0.isPlayable }.map { fresh.withSteps($0.steps) } ?? fresh)
+                }
+                activeProgress = catalog.activeProgressKits.filter { !$0.isExpired }
             }
         } catch {
-            self.error = .serverError(statusCode: 0)
-            showError = true
+            guard token == selectionToken else { return }
+            report(error)
         }
     }
+
+    // MARK: - Leaving
+
+    /// A normal exit (close button or swiping the sheet away). Saved progress stays on the server, so
+    /// the kit shows up under "Continue where you left off". Nothing is sent.
+    func exitKit() {
+        resetSession()
+        selectionToken += 1
+        selectedKit = nil
+    }
+
+    /// An intentional discard: deletes the saved progress on the server. Returns true when it did.
+    @discardableResult
+    func discardProgress() async -> Bool {
+        guard let kit = selectedKit, hasActiveSession, !isCompleting else { return false }
+        let token = selectionToken
+        isCompleting = true
+        defer { isCompleting = false }
+
+        do {
+            guard let run = activeRunID else { return false }
+            try await service.discardProgress(kitId: kit.id, progressId: run)
+            guard token == selectionToken else { return false }
+            activeProgress.removeAll { $0.kitId == kit.id }
+            exitKit()
+            return true
+        } catch {
+            guard token == selectionToken else { return false }
+            // Not discarded: keep the session so what the screen shows is what the server has.
+            report(error)
+            return false
+        }
+    }
+
+    /// Closing the result screen.
+    func dismissCompletion() {
+        exitKit()
+    }
+
+    // MARK: - Pin
+
+    /// Saves the pin on the signed-in user's own `user_coping_kits` row, and shows it only once saved.
+    func togglePin(_ kit: CopingKit) async {
+        guard !isCompleting else { return }
+        let current = availableKits.first { $0.id == kit.id } ?? kit
+        let pinned = !(current.userState?.pinned ?? false)
+        isCompleting = true
+        defer { isCompleting = false }
+
+        do {
+            try await service.setPinned(kitId: kit.id, pinned: pinned)
+            let old = current.userState
+            let state = CopingKitUserState(pinned: pinned, lastUsedAt: old?.lastUsedAt,
+                                           totalUses: old?.totalUses ?? 0,
+                                           hasActiveProgress: old?.hasActiveProgress ?? false)
+            if let index = availableKits.firstIndex(where: { $0.id == kit.id }) {
+                availableKits[index] = availableKits[index].withUserState(state)
+            }
+            if selectedKit?.id == kit.id { selectedKit = selectedKit?.withUserState(state) }
+        } catch {
+            report(error)
+        }
+    }
+
+    // MARK: - Feedback
+
+    /// Saved independently of completion; throws a truthful error for the caller to show.
+    func submitFeedback(kitId: String, helpful: Bool, comment: String?) async throws {
+        try await service.submitFeedback(kitId: kitId, helpful: helpful, comment: comment)
+    }
+
+    // MARK: - Errors
 
     func dismissError() {
         showError = false
         error = nil
     }
 
-    func dismissCompletion() {
-        showCompletion = false
+    // MARK: - Helpers
+
+    private func resetSession() {
+        activeRunID = nil
+        activeKitId = nil
+        currentStepIndex = 0
         completionResult = nil
-        selectedKit = nil
-        currentStepIndex = 0
+        showCompletion = false
+        isHydrating = false
     }
 
-    func dismissPremiumUpgrade() {
-        showPremiumUpgrade = false
-    }
-
-    func submitFeedback(kitId: String, helpful: Bool, comment: String?) async throws {
-        try await service.submitFeedback(kitId: kitId, helpful: helpful, comment: comment)
-    }
-
-    // MARK: - Navigation
-
-    func goBack() async {
-        if hasActiveSession {
-            // Optionally cancel the session
-            await cancelKit()
+    private func report(_ thrown: Error) {
+        let mapped = CopingKitError.from(thrown)
+        if mapped == .premiumRequired {
+            showPremiumUpgrade = true
+            return
         }
-        selectedKit = nil
-        currentStepIndex = 0
+        error = mapped
+        showError = true
     }
 
-    func goToStep(_ index: Int) {
-        guard let kit = selectedKit,
-              index >= 0,
-              index < kit.stepsCount else { return }
-
-        currentStepIndex = index
+    /// Keeps a step index inside 0...upperBound, whatever a corrupt row or response says.
+    static func clamp(_ index: Int, to upperBound: Int) -> Int {
+        min(max(0, index), max(0, upperBound))
     }
-
-    // MARK: - Sample Data (for previews)
-
-    #if DEBUG
-    static func preview() -> CopingKitsViewModel {
-        let viewModel = CopingKitsViewModel(service: CopingKitService(supabase: SupabaseClient.mock))
-
-        viewModel.availableKits = [
-            CopingKit(
-                id: "1",
-                title: "5-4-3-2-1 Grounding",
-                description: "A sensory grounding technique to help you feel present.",
-                contextTag: .anxiety,
-                steps: [
-                    CopingKitStep(
-                        type: .grounding,
-                        exerciseType: nil,
-                        prompt: "5 things you can SEE",
-                        durationSeconds: 60,
-                        durationCycles: nil,
-                        breathingPattern: nil,
-                        instructions: nil
-                    ),
-                    CopingKitStep(
-                        type: .grounding,
-                        exerciseType: nil,
-                        prompt: "4 things you can TOUCH",
-                        durationSeconds: 60,
-                        durationCycles: nil,
-                        breathingPattern: nil,
-                        instructions: nil
-                    ),
-                ],
-                estimatedMinutes: 8,
-                isPremium: false,
-                userState: CopingKitUserState(pinned: true, lastUsedAt: nil, totalUses: 3, hasActiveProgress: false)
-            ),
-            CopingKit(
-                id: "2",
-                title: "Box Breathing",
-                description: "A simple breathing technique to calm your nervous system.",
-                contextTag: .stress,
-                steps: [
-                    CopingKitStep(
-                        type: .breathing,
-                        exerciseType: nil,
-                        prompt: "Inhale for 4 seconds, hold for 4, exhale for 4, hold for 4",
-                        durationSeconds: 120,
-                        durationCycles: 4,
-                        breathingPattern: .boxBreathing,
-                        instructions: "Repeat for 4 cycles"
-                    ),
-                ],
-                estimatedMinutes: 5,
-                isPremium: false,
-                userState: nil
-            ),
-        ]
-
-        viewModel.activeProgress = []
-
-        return viewModel
-    }
-    #endif
 }
-
-// Note: SupabaseClient.mock is defined in SupabaseClient.swift

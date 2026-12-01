@@ -32,18 +32,12 @@ struct TherapistProfileView: View {
                 // Rates
                 ratesSection
 
-                // Reviews placeholder
-                reviewsSection
-
                 Spacer(minLength: SupportTheme.Spacing.xl)
             }
             .padding(SupportTheme.Spacing.m)
         }
         .navigationBarTitleDisplayMode(.inline)
-        // An inset, not an overlay: the scroll view reserves the footer's height at every text size.
-        .safeAreaInset(edge: .bottom) {
-            bookingButton
-        }
+
     }
 
     // MARK: - Header Section
@@ -254,74 +248,7 @@ struct TherapistProfileView: View {
         return formatter.string(from: number) ?? "$\(number)"
     }
 
-    // MARK: - Reviews Section
 
-    private var reviewsSection: some View {
-        VStack(alignment: .leading, spacing: SupportTheme.Spacing.s) {
-            HStack {
-                Text("Reviews")
-                    .font(.headline)
-
-                Spacer()
-
-                if therapist.ratingCount > 0 {
-                    Text("See all \(therapist.ratingCount)")
-                        .font(.subheadline)
-                        .foregroundStyle(SupportTheme.accent)
-                }
-            }
-
-            if therapist.ratingCount == 0 {
-                Text("No reviews yet")
-                    .font(.subheadline)
-                    .foregroundStyle(SupportTheme.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .supportCard()
-            } else {
-                // Placeholder for reviews - would fetch from therapy_sessions
-                Text("Reviews will appear here once the booking system is implemented.")
-                    .font(.subheadline)
-                    .foregroundStyle(SupportTheme.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .supportCard()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - Booking Button
-
-    private var bookingButton: some View {
-        VStack(spacing: 0) {
-            Divider()
-
-            HStack(spacing: SupportTheme.Spacing.m) {
-                VStack(alignment: .leading) {
-                    Text(therapist.displayRate)
-                        .font(.headline)
-                    Text("per session")
-                        .font(.caption)
-                        .foregroundStyle(SupportTheme.textSecondary)
-                }
-
-                Spacer()
-
-                Button {
-                    // TODO: Implement booking flow in Phase 2
-                } label: {
-                    Text("Book Session")
-                        .font(.headline)
-                        .foregroundStyle(SupportTheme.onAccent)
-                        .padding(.horizontal, SupportTheme.Spacing.l)
-                        .padding(.vertical, SupportTheme.Spacing.s)
-                        .background(SupportTheme.accent)
-                        .clipShape(Capsule())
-                }
-            }
-            .padding(SupportTheme.Spacing.m)
-            .background(SupportTheme.elevated)
-        }
-    }
 }
 
 // MARK: - Decimal Extension

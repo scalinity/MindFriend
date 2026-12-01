@@ -18,7 +18,7 @@ struct InsightsTrendsStep: View {
     var body: some View {
         TutorialStepView(
             icon: "chart.line.uptrend.xyaxis",
-            iconColor: SupportTheme.accent,
+            iconColor: SupportTheme.Area.insights.palette.ink,
             headline: "Understanding Trends",
             subheadline: "Trend indicators show how your metrics are changing over time.",
             primaryAction: onNext,
@@ -35,9 +35,9 @@ struct InsightsTrendsStep: View {
                             .frame(minWidth: 28)
 
                         VStack(alignment: .leading, spacing: SupportTheme.Spacing.xxs) {
-                            Text(trend.label)
+                            Text(LocalizedStringKey(trend.label))
                                 .font(.subheadline.weight(.medium))
-                            Text(trend.description)
+                            Text(LocalizedStringKey(trend.description))
                                 .font(.caption)
                                 .foregroundStyle(SupportTheme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -63,9 +63,9 @@ struct InsightsTrendsStep: View {
 
     private var trendTypes: [(icon: String, color: Color, label: String, description: String)] {
         [
-            ("arrow.up.circle.fill", SupportTheme.accent, "Improving", "Your metric is trending upward"),
-            ("arrow.right.circle.fill", SupportTheme.accent, "Stable", "Holding steady - keep it up!"),
-            ("arrow.down.circle.fill", SupportTheme.accent, "Declining", "Might need attention"),
+            ("arrow.up.circle.fill", SupportTheme.Area.exercises.palette.ink, "Improving", "Your metric is trending upward"),
+            ("arrow.right.circle.fill", SupportTheme.Area.insights.palette.ink, "Stable", "Holding steady - keep it up!"),
+            ("arrow.down.circle.fill", SupportTheme.Area.quests.palette.ink, "Declining", "Might need attention"),
             ("minus.circle.fill", SupportTheme.textSecondary, "Not enough data", "Check back after a few days")
         ]
     }

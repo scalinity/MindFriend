@@ -9,6 +9,9 @@ struct CopingKitCompletionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedFeedback: Bool?
     @State private var feedbackComment: String = ""
+    @State private var feedbackSaved = false
+    @State private var isSendingFeedback = false
+    @State private var feedbackError: String?
 
     var body: some View {
         VStack(spacing: SupportTheme.Spacing.l) {
@@ -24,20 +27,17 @@ struct CopingKitCompletionView: View {
                     statsSection
 
                     // Feedback section
-                    if selectedFeedback == nil {
-                        feedbackSection
-                    } else {
-                        // Feedback submitted
+                    if feedbackSaved {
                         feedbackSubmittedSection
+                    } else {
+                        feedbackSection
                     }
                 }
                 .padding(SupportTheme.Spacing.m)
             }
 
             // Bottom action
-            if selectedFeedback != nil || viewModel.completionResult != nil {
-                doneButton
-            }
+            doneButton
         }
         .background(CelebrationBackdrop(palette: palette))
         .supportSheet()
@@ -73,17 +73,19 @@ struct CopingKitCompletionView: View {
     private var statsSection: some View {
         VStack(spacing: SupportTheme.Spacing.m) {
             if let result = viewModel.completionResult {
-                // XP gained
+                // XP is shown only when the server's response confirmed it.
+                if let xp = result.xpAwarded, xp > 0 {
                 HStack {
                     Image(systemName: "star.fill")
                         .foregroundStyle(SupportTheme.Celebration.gold)
 
-                    Text("+\(result.xpAwarded) XP earned")
+                    Text("+\(xp) XP earned")
                         .fontWeight(.semibold)
 
                     Spacer()
                 }
                 .supportCard()
+                }
 
 
 
@@ -160,6 +162,13 @@ struct CopingKitCompletionView: View {
                     .supportField()
                     .padding(.top, SupportTheme.Spacing.xs)
             }
+
+            if let feedbackError {
+                Text(feedbackError)
+                    .font(.footnote)
+                    .foregroundStyle(SupportTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .supportCard()
     }
@@ -171,7 +180,7 @@ struct CopingKitCompletionView: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(SupportTheme.Status.positive)
 
-            Text("Thanks for your feedback!")
+            Text("Your feedback was saved.")
                 .fontWeight(.medium)
 
             Spacer()
@@ -182,28 +191,49 @@ struct CopingKitCompletionView: View {
     // MARK: - Done Button
 
     private var doneButton: some View {
-        Button {
-            Task {
-                // Submit feedback if selected
-                if let feedback = selectedFeedback {
-                    try? await viewModel.submitFeedback(
-                        kitId: kit.id,
-                        helpful: feedback,
-                        comment: feedbackComment.isEmpty ? nil : feedbackComment
-                    )
+        VStack(spacing: SupportTheme.Spacing.xs) {
+            Button {
+                Task {
+                    if let feedback = selectedFeedback, !feedbackSaved {
+                        guard await sendFeedback(feedback) else { return }
+                    }
+                    viewModel.dismissCompletion()
+                    dismiss()
                 }
-
-                viewModel.dismissCompletion()
-                dismiss()
+            } label: {
+                Text(feedbackError == nil ? "Done" : "Try saving again")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
             }
-        } label: {
-            Text("Done")
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity)
+            .buttonStyle(CopingKitButtonStyle())
+            .disabled(isSendingFeedback)
+
+            if feedbackError != nil {
+                Button("Close without saving feedback") {
+                    viewModel.dismissCompletion()
+                    dismiss()
+                }
+                .font(.footnote)
+                .frame(minHeight: SupportTheme.minimumTarget)
+            }
         }
-        .buttonStyle(CopingKitButtonStyle())
         .padding(.horizontal, SupportTheme.Spacing.m)
         .padding(.bottom, SupportTheme.Spacing.m)
+    }
+
+    /// Saves feedback on its own. Returns false, with the reason shown, if it could not be saved.
+    private func sendFeedback(_ helpful: Bool) async -> Bool {
+        isSendingFeedback = true
+        feedbackError = nil
+        defer { isSendingFeedback = false }
+        do {
+            try await viewModel.submitFeedback(kitId: kit.id, helpful: helpful, comment: feedbackComment)
+            feedbackSaved = true
+            return true
+        } catch {
+            feedbackError = "Your feedback wasn't saved: \(CopingKitError.from(error).localizedDescription)"
+            return false
+        }
     }
 }
 
@@ -227,13 +257,3 @@ extension CopingKitContextTag {
         }
     }
 }
-
-// MARK: - Preview
-
-#if DEBUG
-#Preview {
-    let viewModel = CopingKitsViewModel.preview()
-    let kit = viewModel.availableKits[0]
-    return CopingKitCompletionView(viewModel: viewModel, kit: kit)
-}
-#endif

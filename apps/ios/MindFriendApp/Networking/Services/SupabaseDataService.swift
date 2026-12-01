@@ -3643,7 +3643,12 @@ final class SupabaseDataService: ObservableObject {
             let lapseTier: String
             let hugsReceived: Int
             let circlePosts: Int
-            let friendMilestones: [AbsenceSummary.FriendMilestone]
+            struct Milestone: Decodable {
+                let name: String?
+                let milestone: String?
+                let isStreak: Bool?
+            }
+            let friendMilestones: [Milestone]
 
             enum CodingKeys: String, CodingKey {
                 case absenceDays = "absence_days"
@@ -3675,7 +3680,10 @@ final class SupabaseDataService: ObservableObject {
             lapseTier: tier,
             hugsReceived: result.hugsReceived,
             circlePosts: result.circlePosts,
-            friendMilestones: result.friendMilestones
+            friendMilestones: result.friendMilestones.compactMap {
+                guard let name = $0.name, let milestone = $0.milestone else { return nil }
+                return AbsenceSummary.FriendMilestone(name: name, milestone: milestone, isStreak: $0.isStreak ?? false)
+            }
         )
 
         Analytics.shared.track(.reengagementAbsenceChecked, properties: [

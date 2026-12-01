@@ -5,10 +5,11 @@ import SwiftUI
 struct CopingKitDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: CopingKitsViewModel
-    let kit: CopingKit
+    let initialKit: CopingKit
+    private var kit: CopingKit { viewModel.selectedKit ?? initialKit }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var showingCompletion = false
+    @State private var confirmingDiscard = false
 
     private var palette: AreaPalette { SupportTheme.Area.copingKits.palette }
 
@@ -19,24 +20,27 @@ struct CopingKitDetailView: View {
                 progressBar
 
                 // Step content
-                if let step = viewModel.currentStep {
+                if viewModel.showCompletion {
+                    // The kit was completed on the server: show the result.
+                    CopingKitCompletionView(viewModel: viewModel, kit: kit)
+                } else if let step = viewModel.currentStep {
                     ScrollView {
                         CopingKitStepView(
                             step: step,
                             stepNumber: viewModel.currentStepIndex + 1,
                             totalSteps: kit.stepsCount
                         )
+                        .id(viewModel.currentStepIndex)
                     }
-                } else if viewModel.isKitComplete {
-                    // Kit complete - show completion view
-                    CopingKitCompletionView(viewModel: viewModel, kit: kit)
                 } else {
                     // No step - show kit overview
                     kitOverviewContent
                 }
 
-                // Bottom action bar
-                actionBar
+                // Bottom action bar (the completion view has its own Done button)
+                if !viewModel.showCompletion {
+                    actionBar
+                }
             }
             .supportScreen()
             .navigationTitle(kit.title)
@@ -44,10 +48,9 @@ struct CopingKitDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        Task {
-                            await viewModel.goBack()
-                            dismiss()
-                        }
+                        // A normal exit keeps saved progress on the server; discarding is its own action.
+                        viewModel.exitKit()
+                        dismiss()
                     } label: {
                         Image(systemName: "xmark")
                         .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
@@ -56,25 +59,30 @@ struct CopingKitDetailView: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let userState = kit.userState {
-                        Button {
-                            Task {
-                                await viewModel.togglePin(kit)
-                            }
-                        } label: {
-                            Image(systemName: userState.pinned ? "pin.fill" : "pin")
-                                .foregroundStyle(userState.pinned ? palette.ink : SupportTheme.textSecondary)
-                                .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
-                                .accessibilityLabel(userState.pinned ? "Unpin" : "Pin")
-                        }
+                    let pinned = kit.userState?.pinned ?? false
+                    Button {
+                        Task { await viewModel.togglePin(kit) }
+                    } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin")
+                            .foregroundStyle(pinned ? palette.ink : SupportTheme.textSecondary)
+                            .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
+                            .accessibilityLabel(pinned ? "Unpin" : "Pin")
                     }
+                    .disabled(viewModel.isCompleting)
                 }
             }
-            .sheet(isPresented: $showingCompletion) {
-                CopingKitCompletionView(viewModel: viewModel, kit: kit)
+            .confirmationDialog("Discard your saved progress?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+                Button("Discard progress", role: .destructive) {
+                    Task {
+                        if await viewModel.discardProgress() { dismiss() }
+                    }
+                }
+                Button("Keep it", role: .cancel) {}
+            } message: {
+                Text("You'll start this kit from the beginning next time.")
             }
             .overlay {
-                if viewModel.isCompleting {
+                if viewModel.isCompleting || viewModel.isHydrating {
                     ProgressView()
                         .scaleEffect(1.5)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -198,18 +206,29 @@ struct CopingKitDetailView: View {
 
     private var actionBar: some View {
         VStack(spacing: SupportTheme.Spacing.xs) {
-            // Step counter
-            Text("Step \(viewModel.currentStepIndex + 1) of \(kit.stepsCount)")
-                .font(.caption)
-                .foregroundStyle(SupportTheme.textSecondary)
+            if !kit.isPlayable && viewModel.isHydrating {
+                Text("Loading this kit's steps…")
+                    .font(.caption)
+                    .foregroundStyle(SupportTheme.textSecondary)
+            } else if !kit.isPlayable {
+                Text("This kit's steps aren't available right now. Try again later.")
+                    .font(.caption)
+                    .foregroundStyle(SupportTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            } else if !viewModel.isKitComplete {
+                // Step counter
+                Text("Step \(viewModel.currentStepIndex + 1) of \(kit.stepsCount)")
+                    .font(.caption)
+                    .foregroundStyle(SupportTheme.textSecondary)
+            }
 
             // Action button
             Button {
                 Task {
-                    if viewModel.currentStepIndex == 0 && !viewModel.hasActiveSession {
+                    if !viewModel.hasActiveSession {
                         await viewModel.startKit()
                     } else if viewModel.isKitComplete {
-                        showingCompletion = true
+                        await viewModel.completeKit()
                     } else {
                         await viewModel.nextStep()
                     }
@@ -220,7 +239,14 @@ struct CopingKitDetailView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(CopingKitButtonStyle())
-            .disabled(viewModel.isCompleting)
+            .disabled(viewModel.isCompleting || viewModel.isHydrating || !kit.isPlayable)
+
+            if viewModel.hasActiveSession {
+                Button("Discard saved progress", role: .destructive) { confirmingDiscard = true }
+                    .font(.footnote)
+                    .frame(minHeight: SupportTheme.minimumTarget)
+                    .disabled(viewModel.isCompleting)
+            }
         }
         .padding(SupportTheme.Spacing.m)
         .background(SupportTheme.canvas)
@@ -231,7 +257,7 @@ struct CopingKitDetailView: View {
             return "Loading..."
         } else if viewModel.isKitComplete {
             return "Complete"
-        } else if viewModel.currentStepIndex == 0 && !viewModel.hasActiveSession {
+        } else if !viewModel.hasActiveSession {
             return "Start Kit"
         } else {
             return "Continue"
@@ -277,13 +303,3 @@ extension CopingKitStep {
         }
     }
 }
-
-// MARK: - Preview
-
-#if DEBUG
-#Preview {
-    let viewModel = CopingKitsViewModel.preview()
-    let kit = viewModel.availableKits[0]
-    return CopingKitDetailView(viewModel: viewModel, kit: kit)
-}
-#endif

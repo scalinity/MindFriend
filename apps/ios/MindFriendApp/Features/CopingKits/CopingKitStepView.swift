@@ -7,10 +7,7 @@ struct CopingKitStepView: View {
     let stepNumber: Int
     let totalSteps: Int
 
-    @State private var timer: Timer?
-    @State private var remainingSeconds: Int?
-    @State private var isTimerRunning = false
-    @State private var isComplete = false
+    @State private var timerInterval: ClosedRange<Date>?
 
     private var palette: AreaPalette { SupportTheme.Area.copingKits.palette }
 
@@ -22,28 +19,11 @@ struct CopingKitStepView: View {
             // Step content
             stepContent
 
-            // Timer (if applicable)
-            if step.durationSeconds != nil && !isTimerRunning && !isComplete {
-                timerView
-            }
-
-            // Complete button
-            if !isComplete {
-                completeButton
-            } else {
-                completeState
+            if let duration = step.durationSeconds, duration > 0 {
+                timerView(duration: duration)
             }
         }
         .padding(SupportTheme.Spacing.m)
-        .onAppear {
-            if let duration = step.durationSeconds {
-                remainingSeconds = duration
-            }
-        }
-        .onDisappear {
-            timer?.invalidate()
-            timer = nil
-        }
     }
 
     // MARK: - Step Header
@@ -91,95 +71,31 @@ struct CopingKitStepView: View {
 
     // MARK: - Timer View
 
-    private var timerView: some View {
-        VStack(spacing: SupportTheme.Spacing.m) {
-            if let remaining = remainingSeconds {
-                Text(formatTime(remaining))
-                    .font(.system(.largeTitle, design: .rounded).weight(.light))
-                    .monospacedDigit()
-
-                HStack(spacing: SupportTheme.Spacing.l) {
-                    Button {
-                        startTimer()
-                    } label: {
-                        Label("Start", systemImage: "play.fill")
-                            .fontWeight(.medium)
-                    }
-                    .buttonStyle(CopingKitButtonStyle())
-
-                    Button {
-                        remainingSeconds = step.durationSeconds
-                    } label: {
-                        Label("Reset", systemImage: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(.supportSecondary)
+    private func timerView(duration: Int) -> some View {
+        VStack(spacing: SupportTheme.Spacing.s) {
+            Group {
+                if let timerInterval {
+                    Text(timerInterval: timerInterval, countsDown: true, showsHours: false)
+                } else {
+                    Text(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))
                 }
             }
-        }
-        .padding(SupportTheme.Spacing.m)
-    }
+            .font(.system(.largeTitle, design: .rounded).weight(.medium))
+            .monospacedDigit()
+            .multilineTextAlignment(.center)
 
-    // MARK: - Complete Button
-
-    private var completeButton: some View {
-        Button {
-            isComplete = true
-            timer?.invalidate()
-        } label: {
-            Text("Done")
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(CopingKitButtonStyle())
-        .padding(.top, SupportTheme.Spacing.m)
-    }
-
-    // MARK: - Complete State
-
-    private var completeState: some View {
-        VStack(spacing: SupportTheme.Spacing.m) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(.largeTitle))
-                .foregroundStyle(SupportTheme.Status.positive)
-
-            Text("Step Complete!")
-                .font(.headline)
-
-            Text("Tap Continue to proceed")
-                .font(.subheadline)
-                .foregroundStyle(SupportTheme.textSecondary)
-        }
-        .padding(SupportTheme.Spacing.m)
-        .frame(maxWidth: .infinity)
-        .background(SupportTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: SupportTheme.controlRadius))
-    }
-
-    // MARK: - Helpers
-
-    private func startTimer() {
-        guard let duration = step.durationSeconds else { return }
-        remainingSeconds = duration
-        isTimerRunning = true
-
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            if let current = remainingSeconds, current > 0 {
-                remainingSeconds = current - 1
-            } else {
-                timer?.invalidate()
-                isTimerRunning = false
-                isComplete = true
+            Button {
+                if timerInterval == nil {
+                    let start = Date()
+                    timerInterval = start...start.addingTimeInterval(TimeInterval(duration))
+                } else {
+                    timerInterval = nil
+                }
+            } label: {
+                Label(timerInterval == nil ? "Start timer" : "Reset timer",
+                      systemImage: timerInterval == nil ? "play.fill" : "arrow.counterclockwise")
             }
-        }
-    }
-
-    private func formatTime(_ seconds: Int) -> String {
-        let mins = seconds / 60
-        let secs = seconds % 60
-        if mins > 0 {
-            return String(format: "%d:%02d", mins, secs)
-        } else {
-            return String(format: "%d", secs)
+            .buttonStyle(.supportSecondary)
         }
     }
 }

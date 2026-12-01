@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Sheet for inviting a buddy after onboarding
 struct InviteBuddySheet: View {
+    var joining = false
     @EnvironmentObject var container: DependencyContainer
     @Environment(\.dismiss) private var dismiss
 
@@ -22,119 +23,92 @@ struct InviteBuddySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: SupportTheme.Spacing.l) {
-                    // Icon
-                    Image(systemName: "person.2.fill")
-                        .font(.system(size: 60))
-                        .foregroundStyle(.tint)
-                        .padding(.top, SupportTheme.Spacing.l)
-                        .accessibilityHidden(true)
+                    if !joining {
+                        // Icon
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: 60))
+                            .foregroundStyle(.tint)
+                            .padding(.top, SupportTheme.Spacing.l)
+                            .accessibilityHidden(true)
 
-                    // Header
-                    VStack(spacing: SupportTheme.Spacing.s) {
-                        Text("Invite a Wellness Buddy")
-                            .font(.title2)
-                            .accessibilityAddTraits(.isHeader)
-                            .fontWeight(.bold)
-                            .multilineTextAlignment(.center)
+                        // Header
+                        VStack(spacing: SupportTheme.Spacing.s) {
+                            Text("Invite a Wellness Buddy")
+                                .font(.title2)
+                                .accessibilityAddTraits(.isHeader)
+                                .fontWeight(.bold)
+                                .multilineTextAlignment(.center)
 
-                        Text("Invite a friend to share wellness activities and send each other encouragement.")
-                            .font(.subheadline)
-                            .foregroundStyle(SupportTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, SupportTheme.Spacing.l)
-
-                    // Stats row
-                    HStack(spacing: SupportTheme.Spacing.l) {
-                        BuddyStatBadge(value: "3x", label: "more likely\nto succeed")
-                        BuddyStatBadge(value: "+100", label: "XP for\nboth of you")
-                    }
-                    .padding(.vertical, SupportTheme.Spacing.xs)
-
-                    // Method picker
-                    Picker("Contact Method", selection: $contactMethod) {
-                        Text("Text Message").tag(BuddyRelationship.InviteMethod.sms)
-                        Text("Email").tag(BuddyRelationship.InviteMethod.email)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, SupportTheme.Spacing.l)
-
-                    // Contact input
-                    VStack(alignment: .leading, spacing: SupportTheme.Spacing.xs) {
-                        Text(contactMethod == .sms ? "Phone Number" : "Email Address")
-                            .font(.subheadline)
-                            .foregroundStyle(SupportTheme.textSecondary)
-
-                        TextField(
-                            contactMethod == .sms ? "Enter phone number" : "Enter email address",
-                            text: $contact
-                        )
-                        .supportField()
-                        .textFieldStyle(.plain)
-                        .keyboardType(contactMethod == .sms ? .phonePad : .emailAddress)
-                        .textContentType(contactMethod == .sms ? .telephoneNumber : .emailAddress)
-                        .autocapitalization(.none)
-                        .accessibilityLabel(contactMethod == .sms ? "Phone number input" : "Email address input")
-                    }
-                    .padding(.horizontal, SupportTheme.Spacing.l)
-
-                    // Send button
-                    Button(action: sendInvite) {
-                        HStack {
-                            if isSending {
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: SupportTheme.onAccent))
-                                    .padding(.trailing, SupportTheme.Spacing.xxs)
-                            }
-                            Text(isSending ? "Sending..." : "Send Invite")
-                                .font(.headline)
+                            Text("Invite a friend to share wellness activities and send each other encouragement.")
+                                .font(.subheadline)
+                                .foregroundStyle(SupportTheme.textSecondary)
+                                .multilineTextAlignment(.center)
                         }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.supportPrimary)
-                    .disabled(!canSend)
-                    .padding(.horizontal, SupportTheme.Spacing.l)
-                    .accessibilityLabel("Send invite")
-                    .accessibilityHint(canSend ? "Send an invite to your buddy" : "Enter a valid contact first")
+                        .padding(.horizontal, SupportTheme.Spacing.l)
 
-                    // How it works section
-                    VStack(alignment: .leading, spacing: SupportTheme.Spacing.m) {
-                        Text("How it works")
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
+                        // Method picker
+                        Picker("Contact Method", selection: $contactMethod) {
+                            Text("Text Message").tag(BuddyRelationship.InviteMethod.sms)
+                            Text("Email").tag(BuddyRelationship.InviteMethod.email)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, SupportTheme.Spacing.l)
 
-                        HowItWorksRow(number: "1", text: "You send your invite from your own phone")
-                        HowItWorksRow(number: "2", text: "Your friend opens the link or enters your code")
-                        HowItWorksRow(number: "3", text: "You become wellness buddies!")
-                    }
-                    .padding(SupportTheme.Spacing.l)
-                    .background(SupportTheme.surface)
-                    .cornerRadius(SupportTheme.cardRadius)
-                    .padding(.horizontal, SupportTheme.Spacing.l)
+                        // Contact input
+                        VStack(alignment: .leading, spacing: SupportTheme.Spacing.xs) {
+                            Text(contactMethod == .sms ? "Phone Number" : "Email Address")
+                                .font(.subheadline)
+                                .foregroundStyle(SupportTheme.textSecondary)
 
-                    // Joining a friend who invited you
-                    VStack(alignment: .leading, spacing: SupportTheme.Spacing.s) {
-                        Text("Have a code from a friend?")
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                        TextField("Buddy code", text: $joinCode)
+                            TextField(
+                                contactMethod == .sms ? "Enter phone number" : "Enter email address",
+                                text: $contact
+                            )
                             .supportField()
                             .textFieldStyle(.plain)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Buddy code")
-                        Button(action: joinBuddy) {
-                            Text(isJoining ? "Joining..." : "Join my friend")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
+                            .keyboardType(contactMethod == .sms ? .phonePad : .emailAddress)
+                            .textContentType(contactMethod == .sms ? .telephoneNumber : .emailAddress)
+                            .autocapitalization(.none)
+                            .accessibilityLabel(contactMethod == .sms ? "Phone number input" : "Email address input")
+                        }
+                        .padding(.horizontal, SupportTheme.Spacing.l)
+
+                        // Send button
+                        Button(action: sendInvite) {
+                            HStack {
+                                if isSending {
+                                    ProgressView()
+                                        .progressViewStyle(CircularProgressViewStyle(tint: SupportTheme.onAccent))
+                                        .padding(.trailing, SupportTheme.Spacing.xxs)
+                                }
+                                Text(isSending ? "Sending..." : "Send Invite")
+                                    .font(.headline)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.supportPrimary)
-                        .disabled(!canJoin)
+                        .disabled(!canSend)
+                        .padding(.horizontal, SupportTheme.Spacing.l)
+                        .accessibilityLabel("Send invite")
+                        .accessibilityHint(canSend ? "Send an invite to your buddy" : "Enter a valid contact first")
+
+                        // How it works section
+                        VStack(alignment: .leading, spacing: SupportTheme.Spacing.m) {
+                            Text("How it works")
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+
+                            HowItWorksRow(number: "1", text: "You send your invite from your own phone")
+                            HowItWorksRow(number: "2", text: "Your friend downloads MindFriend and enters your code")
+                            HowItWorksRow(number: "3", text: "You become wellness buddies!")
+                        }
+                        .padding(SupportTheme.Spacing.l)
+                        .background(SupportTheme.surface)
+                        .cornerRadius(SupportTheme.cardRadius)
+                        .padding(.horizontal, SupportTheme.Spacing.l)
+
                     }
-                    .padding(SupportTheme.Spacing.l)
-                    .background(SupportTheme.surface)
-                    .cornerRadius(SupportTheme.cardRadius)
-                    .padding(.horizontal, SupportTheme.Spacing.l)
+                    joinForm
 
                     Spacer(minLength: 32)
                 }
@@ -145,7 +119,7 @@ struct InviteBuddySheet: View {
             }
             .foregroundStyle(SupportTheme.textPrimary)
             .supportSheet()
-            .navigationTitle("Invite Buddy")
+            .navigationTitle(joining ? "Enter a buddy code" : "Invite Buddy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -166,14 +140,14 @@ struct InviteBuddySheet: View {
                 case .sent(let code):
                     return Alert(
                         title: Text("Invite sent"),
-                        message: Text("Your friend can tap the link or enter your code \(code) in MindFriend."),
+                        message: Text("Your friend can download MindFriend and enter your code \(code) under Buddy."),
                         dismissButton: .default(Text("Done")) { dismiss() })
                 case .notSent(let code):
                     return Alert(
                         title: Text("Your invite wasn't sent"),
                         message: Text("Your code is \(code). You can share it another way, and it stays good for 30 days."),
                         primaryButton: .default(Text("Share code")) {
-                            DispatchQueue.main.async { self.composer = .share(BuddyInviteMessage.body(code: code)) }
+                            DispatchQueue.main.async { self.composer = .share(BuddyInviteMessage.body(code: code), code: code) }
                         },
                         secondaryButton: .cancel(Text("Not now")))
                 }
@@ -189,6 +163,31 @@ struct InviteBuddySheet: View {
                 Text(errorMessage)
             }
         }
+    }
+
+    private var joinForm: some View {
+        VStack(alignment: .leading, spacing: SupportTheme.Spacing.s) {
+            Text("Have a code from a friend?")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            TextField("Buddy code", text: $joinCode)
+                .supportField()
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Buddy code")
+            Button(action: joinBuddy) {
+                Text(isJoining ? "Joining..." : "Join my friend")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.supportPrimary)
+            .disabled(!canJoin)
+        }
+        .padding(SupportTheme.Spacing.l)
+        .background(SupportTheme.surface)
+        .cornerRadius(SupportTheme.cardRadius)
+        .padding(.horizontal, SupportTheme.Spacing.l)
     }
 
     private var canSend: Bool {
@@ -264,14 +263,11 @@ struct InviteBuddySheet: View {
 
 /// The words and link a buddy invite carries; the code is the one stored on the invite.
 enum BuddyInviteMessage {
-    static let subject = "Be my wellness buddy on MindFriend?"
-
-    static func link(code: String) -> URL {
-        URL(string: "https://getmindfriend.app/buddy/\(code)")!
-    }
+    static let subject = String(localized: "Be my wellness buddy on MindFriend?")
+    static let downloadURL = URL(string: "https://apps.apple.com/app/id6758198271")!
 
     static func body(code: String) -> String {
-        "I'd love for us to be wellness buddies on MindFriend. Tap to join me: \(link(code: code).absoluteString)\n\nOr enter my code \(code) in MindFriend under Buddy."
+        String(localized: "My MindFriend buddy code is \(code). In Explore, open Buddy and enter this code.\n\nDownload MindFriend: \(downloadURL.absoluteString)")
     }
 }
 
@@ -292,13 +288,13 @@ enum BuddyInviteOutcome: Identifiable {
 enum BuddyInviteComposer: Identifiable {
     case message(recipient: String, code: String)
     case mail(recipient: String, code: String)
-    case share(String)
+    case share(String, code: String)
 
     var id: String {
         switch self {
         case .message(_, let code): return "message-\(code)"
         case .mail(_, let code): return "mail-\(code)"
-        case .share(let text): return "share-\(text.hashValue)"
+        case .share(_, let code): return "share-\(code)"
         }
     }
 
@@ -309,21 +305,12 @@ enum BuddyInviteComposer: Identifiable {
         case .email where MFMailComposeViewController.canSendMail():
             return .mail(recipient: contact, code: code)
         default:
-            return .share(BuddyInviteMessage.body(code: code))
-        }
-    }
-
-    private var code: String? {
-        switch self {
-        case .message(_, let code), .mail(_, let code): return code
-        case .share(let text):
-            return text.components(separatedBy: "/buddy/").last?.components(separatedBy: CharacterSet.alphanumerics.inverted).first
+            return .share(BuddyInviteMessage.body(code: code), code: code)
         }
     }
 
     @MainActor @ViewBuilder
     func view(onFinish: @escaping (BuddyInviteOutcome) -> Void) -> some View {
-        let code = self.code ?? ""
         switch self {
         case .message(let recipient, let code):
             MessageComposerView(recipients: [recipient], body: BuddyInviteMessage.body(code: code)) { sent in
@@ -334,7 +321,7 @@ enum BuddyInviteComposer: Identifiable {
                              body: BuddyInviteMessage.body(code: code)) { sent in
                 onFinish(sent ? .sent(code) : .notSent(code))
             }
-        case .share(let text):
+        case .share(let text, let code):
             InviteShareView(text: text) { completed in
                 onFinish(completed ? .sent(code) : .notSent(code))
             }
@@ -416,28 +403,9 @@ private struct InviteShareView: UIViewControllerRepresentable {
 
 // MARK: - Supporting Views
 
-private struct BuddyStatBadge: View {
-    let value: String
-    let label: String
-
-    var body: some View {
-        VStack(spacing: SupportTheme.Spacing.xxs) {
-            Text(value)
-                .font(.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(.tint)
-
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(SupportTheme.textSecondary)
-                .multilineTextAlignment(.center)
-        }
-    }
-}
-
 struct HowItWorksRow: View {
     let number: String
-    let text: String
+    let text: LocalizedStringKey
 
     var body: some View {
         HStack(alignment: .top, spacing: SupportTheme.Spacing.s) {

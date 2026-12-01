@@ -27,6 +27,7 @@ struct SignInView: View {
         return nil
     }()
 
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var container: DependencyContainer
     @State private var isLoading = false
@@ -46,89 +47,51 @@ struct SignInView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: SupportTheme.Spacing.l) {
-                    Spacer()
+            GeometryReader { geometry in
+                ScrollView {
+                    VStack(spacing: SupportTheme.Spacing.xl) {
+                        Spacer(minLength: 0)
+                        VStack(spacing: SupportTheme.Spacing.s) {
+                            Image("AppLogo")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 92, height: 92)
+                                .background {
+                                    Circle()
+                                        .fill(SupportTheme.accent.opacity(0.07))
+                                        .overlay(Circle().strokeBorder(SupportTheme.accent.opacity(0.15)))
+                                }
+                                .accessibilityHidden(true)
 
-                    // Logo and tagline
-                    VStack(spacing: SupportTheme.Spacing.s) {
-                        Image("AppLogo")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 120, height: 120)
+                            Text("MindFriend")
+                                .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Your AI wellness companion")
+                                .font(.title3.weight(.medium))
+                        }
 
-                        Text("MindFriend")
-                            .font(.largeTitle)
-                            .accessibilityAddTraits(.isHeader)
-                            .fontWeight(.bold)
-
-                        Text("Your AI wellness companion")
-                            .font(.title3)
-                            .accessibilityAddTraits(.isHeader)
+                        Text("A quiet place to reflect, find support and care for your wellbeing.")
+                            .font(.body)
                             .foregroundStyle(SupportTheme.textSecondary)
-                    }
+                            .frame(maxWidth: 310)
 
-                    Spacer()
+                        signInButtons
+                        Spacer(minLength: 0)
 
-                    Text("A quiet place to reflect, find support and care for your wellbeing.")
-                        .font(.body)
-                        .foregroundStyle(SupportTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, SupportTheme.Spacing.l)
-
-                    // Sign in buttons
-                    VStack(spacing: SupportTheme.Spacing.s) {
-                        SignInWithAppleButton { request in
-                            request.requestedScopes = [.email, .fullName]
-                        } onCompletion: { result in
-                            handleSignIn(result)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: SupportTheme.Spacing.l) { legalLinks }
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(spacing: 0) { legalLinks }
                         }
-                        .frame(minHeight: SupportTheme.primaryButtonHeight)
-                        .cornerRadius(SupportTheme.controlRadius)
-                        .accessibilityLabel("Sign in with Apple")
-
-                        Button {
-                            handleGoogleSignIn()
-                        } label: {
-                            HStack(spacing: SupportTheme.Spacing.s) {
-                                Image("GoogleLogo")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 20, height: 20)
-                                Text("Continue with Google")
-                                    .fontWeight(.medium)
-                            }
-                        }
-                        .buttonStyle(.supportSecondary)
-                        .accessibilityLabel("Continue with Google")
-
-                        // Email sign in button
-                        Button {
-                            showEmailAuth = true
-                        } label: {
-                            HStack {
-                                Image(systemName: "envelope.fill")
-                                Text("Continue with Email")
-                            }
-                        }
-                        .buttonStyle(.supportSecondary)
-                        .accessibilityLabel("Continue with Email")
+                        .font(.footnote)
                     }
-                    .padding(.horizontal, SupportTheme.Spacing.l)
-
-                    VStack(spacing: SupportTheme.Spacing.xs) {
-                        Link("Terms of Service", destination: AppURLs.termsOfUse)
-                        Link("Privacy Policy", destination: AppURLs.privacyPolicy)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(SupportTheme.textSecondary)
                     .multilineTextAlignment(.center)
+                    .disabled(isLoading)
                     .padding(.horizontal, SupportTheme.Spacing.l)
-                    .padding(.top, SupportTheme.Spacing.m)
-                    .padding(.bottom, SupportTheme.Spacing.xs)
+                    .padding(.vertical, SupportTheme.Spacing.m)
+                    .frame(maxWidth: 480, minHeight: geometry.size.height)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.vertical, SupportTheme.Spacing.l)
             }
             .supportScreen()
             .foregroundStyle(SupportTheme.textPrimary)
@@ -160,6 +123,55 @@ struct SignInView: View {
                 )
             }
         }
+    }
+
+    private var signInButtons: some View {
+        VStack(spacing: SupportTheme.Spacing.s) {
+            SignInWithAppleButton { request in
+                request.requestedScopes = [.email, .fullName]
+            } onCompletion: { result in
+                handleSignIn(result)
+            }
+            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+            .frame(height: SupportTheme.primaryButtonHeight)
+            .cornerRadius(SupportTheme.controlRadius)
+            .accessibilityLabel("Sign in with Apple")
+
+            Button {
+                handleGoogleSignIn()
+            } label: {
+                HStack(spacing: SupportTheme.Spacing.s) {
+                    Image("GoogleLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                    Text("Continue with Google")
+                        .fontWeight(.medium)
+                }
+            }
+            .buttonStyle(.supportSecondary)
+            .accessibilityLabel("Continue with Google")
+
+            // Email sign in button
+            Button {
+                showEmailAuth = true
+            } label: {
+                HStack {
+                    Image(systemName: "envelope.fill")
+                    Text("Continue with Email")
+                }
+            }
+            .buttonStyle(.supportSecondary)
+            .accessibilityLabel("Continue with Email")
+        }
+    }
+
+    @ViewBuilder
+    private var legalLinks: some View {
+        Link("Terms of Service", destination: AppURLs.termsOfUse)
+            .frame(minHeight: SupportTheme.minimumTarget)
+        Link("Privacy Policy", destination: AppURLs.privacyPolicy)
+            .frame(minHeight: SupportTheme.minimumTarget)
     }
 
     private func handleSignIn(_ result: Result<ASAuthorization, Error>) {
@@ -383,9 +395,7 @@ struct EmailAuthView: View {
                             TextField("Display Name", text: $displayName)
                                 .textContentType(.name)
                                 .focused($focusedField, equals: .displayName)
-                                .padding()
-                                .background(SupportTheme.field)
-                                .cornerRadius(SupportTheme.controlRadius)
+                                .supportField()
                         }
 
                         TextField("Email", text: $email)
@@ -393,24 +403,18 @@ struct EmailAuthView: View {
                             .keyboardType(.emailAddress)
                             .autocapitalization(.none)
                             .focused($focusedField, equals: .email)
-                            .padding()
-                            .background(SupportTheme.field)
-                            .cornerRadius(SupportTheme.controlRadius)
+                            .supportField()
 
                         SecureField("Password", text: $password)
                             .textContentType(isSignUp ? .newPassword : .password)
                             .focused($focusedField, equals: .password)
-                            .padding()
-                            .background(SupportTheme.field)
-                            .cornerRadius(SupportTheme.controlRadius)
+                            .supportField()
 
                         if isSignUp {
                             SecureField("Confirm Password", text: $confirmPassword)
                                 .textContentType(.newPassword)
                                 .focused($focusedField, equals: .confirmPassword)
-                                .padding()
-                                .background(SupportTheme.field)
-                                .cornerRadius(SupportTheme.controlRadius)
+                                .supportField()
                         }
                     }
                     .padding(.horizontal, SupportTheme.Spacing.l)
@@ -426,7 +430,8 @@ struct EmailAuthView: View {
                         Text(isSignUp ? "Create Account" : "Sign In")
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 54)
+                            .padding(.vertical, SupportTheme.Spacing.s)
+                            .frame(minHeight: SupportTheme.primaryButtonHeight)
                             .background(isFormValid ? SupportTheme.accent : SupportTheme.textSecondary)
                             .foregroundStyle(SupportTheme.onAccent)
                             .cornerRadius(SupportTheme.controlRadius)
@@ -457,6 +462,9 @@ struct EmailAuthView: View {
                     }
                     .font(.subheadline)
                 }
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, SupportTheme.Spacing.m)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)

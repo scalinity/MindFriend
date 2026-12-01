@@ -15,7 +15,6 @@ struct MainTabView: View {
     @State private var deepLinkPresentation: DeepLinkRouter.Request?
     @State private var blockedRequestID: UUID?
     @State private var deepLinkDismissing = false
-
     /// Development switch for the stable Today/Chat/Explore/You shell. Evaluated once per view lifetime; the
     /// legacy shell below is preserved unchanged as the rollback. See `SupportShellFeature`.
     @State private var useSupportShell = SupportShellFeature.isEnabled()
@@ -62,6 +61,21 @@ struct MainTabView: View {
         }
         .onChange(of: canPresentDeepLink) { _, ready in
             if ready { presentPendingDeepLink() }
+        }
+        .task(id: appState.authenticatedAccountID) {
+            #if DEBUG
+            if SupportSessionUIFixture.isEnabled { return }
+            #endif
+            guard useSupportShell, let owner = appState.authenticatedAccountID else { return }
+            do {
+                try await appState.prepareWelcomeBack(for: owner,
+                    readAbsence: { try await container.supabaseDataService.checkUserAbsence() },
+                    recordVisit: { try await container.supabaseDataService.recordSessionStart() })
+            } catch is CancellationError {
+                return
+            } catch {
+                Log.data.error("Re-engagement check error", error: error)
+            }
         }
         .sheet(item: $deepLinkPresentation, onDismiss: {
             deepLinkDismissing = false
@@ -348,6 +362,8 @@ private struct SupportShellTabs: View {
         TabView(selection: $appState.selectedTab) {
             ForEach(SupportShellTab.allCases) { tab in
                 root(for: tab)
+                    .toolbarBackground(SupportTheme.canvas, for: .tabBar)
+                    .toolbarBackground(.visible, for: .tabBar)
                     .tabItem { Label(tab.title, systemImage: tab.icon) }
                     .tag(tab.mainTab)
             }

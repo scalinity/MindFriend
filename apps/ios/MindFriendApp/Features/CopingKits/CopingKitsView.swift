@@ -1,42 +1,15 @@
 import SwiftUI
 
-// MARK: - Coping Kits View (Home Card)
-
 struct CopingKitsView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var viewModel: CopingKitsViewModel
-    @State private var showingDetail = false
-    @State private var selectedProgress: KitProgress?
+    @EnvironmentObject private var appState: AppState
 
-    init(viewModel: CopingKitsViewModel) {
-        _viewModel = StateObject(wrappedValue: viewModel)
+    init(viewModel: @autoclosure @escaping () -> CopingKitsViewModel) {
+        _viewModel = StateObject(wrappedValue: viewModel())
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SupportTheme.Spacing.s) {
-            // Header
-            HStack {
-                Label("Coping Kits", systemImage: "heart.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(SupportTheme.accent)
-
-                Spacer()
-
-                Button {
-                    Task {
-                        await viewModel.loadKits()
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.subheadline)
-                        .foregroundStyle(SupportTheme.textSecondary)
-                        .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
-                }
-                .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
-                .accessibilityLabel("Refresh coping kits")
-                .disabled(viewModel.isLoading)
-            }
-
+        VStack(alignment: .leading, spacing: SupportTheme.Spacing.m) {
             if viewModel.showError {
                 SupportUnavailableState(title: "Kits unavailable", message: viewModel.error?.localizedDescription ?? "Please try again.", actionTitle: "Try again") {
                     viewModel.dismissError()
@@ -54,32 +27,36 @@ struct CopingKitsView: View {
                     activeProgressSection
                 }
 
-                // Quick kits grid
-                quickKitsSection
-            }
-        }
-        .supportCard()
-        .shadow(color: SupportTheme.canvas.opacity(0.05), radius: 8, y: 2)
-        .sheet(isPresented: $showingDetail) {
-            if let kit = viewModel.selectedKit {
-                CopingKitDetailView(viewModel: viewModel, kit: kit)
-            }
-        }
-        .onChange(of: selectedProgress) { oldValue, newValue in
-            if let progress = newValue {
-                Task {
-                    await viewModel.resumeKit(progress)
-                    await MainActor.run {
-                        showingDetail = true
-                        selectedProgress = nil
-                    }
+                if viewModel.availableKits.isEmpty && !viewModel.showError {
+                    SupportUnavailableState(title: "No kits yet", message: "There are no coping kits to show right now. Check back soon.")
+                } else {
+                    catalog
                 }
             }
         }
+        .toolbar {
+            Button {
+                Task { await viewModel.loadKits() }
+            } label: {
+                Label("Refresh coping kits", systemImage: "arrow.clockwise")
+            }
+            .disabled(viewModel.isLoading)
+        }
+        .sheet(item: Binding(
+            get: { viewModel.selectedKit },
+            set: { if $0 == nil { viewModel.exitKit() } }
+        ), onDismiss: {
+            // Swiping the sheet away is a normal exit: saved progress stays, so refresh "Continue".
+            Task { await viewModel.loadKits() }
+        }) { kit in
+            CopingKitDetailView(viewModel: viewModel, initialKit: kit)
+        }
         .sheet(isPresented: $viewModel.showPremiumUpgrade) {
-            PremiumUpgradeSheet()
+            // The app's real paywall; entitlement comes from the same account state as the rest of the app.
+            PaywallView()
         }
         .task {
+            viewModel.isPremiumUnlocked = { [appState] in appState.entitlements.tier == .premium }
             await viewModel.loadKits()
         }
     }
@@ -94,7 +71,7 @@ struct CopingKitsView: View {
 
             ForEach(viewModel.activeProgress) { progress in
                 Button {
-                    selectedProgress = progress
+                    Task { await viewModel.resumeKit(progress) }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: SupportTheme.Spacing.xxs) {
@@ -121,169 +98,38 @@ struct CopingKitsView: View {
         }
     }
 
-    // MARK: - Quick Kits Section
-
-    private var quickKitsSection: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 1 : 3), spacing: SupportTheme.Spacing.s) {
-            ForEach(viewModel.availableKits.prefix(6)) { kit in
-                CopingKitCard(kit: kit, onTap: {
-                    viewModel.selectKit(kit)
-                    showingDetail = true
-                })
-            }
-        }
-    }
-}
-
-// MARK: - Coping Kit Card
-
-struct CopingKitCard: View {
-    let kit: CopingKit
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: SupportTheme.Spacing.xs) {
-                // Icon
-                ZStack {
-                    Circle()
-                        .fill(iconBackgroundColor)
-                        .frame(width: 44, height: 44)
-
-                    Image(systemName: kit.contextIcon)
-                        .font(.title3)
-                        .foregroundStyle(iconColor)
-                }
-
-                // Title
-                Text(kit.title)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(SupportTheme.textPrimary)
-
-                // Duration
-                HStack(spacing: SupportTheme.Spacing.xxs) {
-                    Image(systemName: "clock")
-                        .font(.caption2)
-                    Text(kit.formattedDuration)
-                        .font(.caption2)
-                }
-                .foregroundStyle(SupportTheme.textSecondary)
-
-                // Premium badge
-                if kit.isPremium {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(SupportTheme.accent)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, SupportTheme.Spacing.s)
-            .padding(.horizontal, SupportTheme.Spacing.xs)
-            .background(SupportTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: SupportTheme.controlRadius))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var iconBackgroundColor: Color {
-        switch kit.contextTag {
-        case .anxiety: return SupportTheme.accent.opacity(0.15)
-        case .stress: return SupportTheme.accent.opacity(0.15)
-        case .sadness: return SupportTheme.accent.opacity(0.15)
-        case .sleep: return SupportTheme.accent.opacity(0.15)
-        case .focus: return SupportTheme.accent.opacity(0.15)
-        case .crisis: return .red.opacity(0.15)
-        }
-    }
-
-    private var iconColor: Color {
-        switch kit.contextTag {
-        case .anxiety: return SupportTheme.accent
-        case .stress: return SupportTheme.accent
-        case .sadness: return SupportTheme.accent
-        case .sleep: return SupportTheme.accent
-        case .focus: return SupportTheme.accent
-        case .crisis: return .red
-        }
-    }
-}
-
-// MARK: - Premium Upgrade Sheet
-
-struct PremiumUpgradeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: SupportTheme.Spacing.l) {
-                Spacer()
-
-                Image(systemName: "lock.fill")
-                    .font(.system(.largeTitle))
-                    .foregroundStyle(SupportTheme.accent)
-
-                Text("Premium Kit")
-                    .font(.title)
-                    .fontWeight(.bold)
-
-                Text("Upgrade to Premium to access this coping kit and many more.")
-                    .font(.body)
-                    .foregroundStyle(SupportTheme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, SupportTheme.Spacing.xl)
-
-                Spacer()
-
-                VStack(spacing: SupportTheme.Spacing.s) {
-                    Button {
-                        // TODO: Trigger upgrade flow
-                        dismiss()
-                    } label: {
-                        Text("Upgrade to Premium")
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.supportPrimary)
-
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Maybe Later")
-                            .fontWeight(.medium)
+    private var catalog: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(viewModel.availableKits) { kit in
+                if kit.id != viewModel.availableKits.first?.id { Divider() }
+                Button {
+                    Task { await viewModel.selectKit(kit) }
+                } label: {
+                    HStack(spacing: SupportTheme.Spacing.s) {
+                        SupportAreaIconTile(icon: kit.contextIcon, area: .copingKits)
+                        VStack(alignment: .leading, spacing: SupportTheme.Spacing.xxs) {
+                            Text(kit.title).font(.headline).foregroundStyle(SupportTheme.textPrimary)
+                            Text(kit.formattedDuration).font(.subheadline).foregroundStyle(SupportTheme.textSecondary)
+                        }
+                        Spacer(minLength: SupportTheme.Spacing.xs)
+                        if kit.isPremium {
+                            Image(systemName: "star.fill")
+                                .foregroundStyle(SupportTheme.Celebration.gold)
+                                .accessibilityLabel("Premium")
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(SupportTheme.textSecondary)
+                            .accessibilityHidden(true)
                     }
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, SupportTheme.Spacing.m)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, SupportTheme.Spacing.l)
-                .padding(.bottom, SupportTheme.Spacing.xl)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(SupportTheme.textSecondary)
-                            .frame(minWidth: SupportTheme.minimumTarget, minHeight: SupportTheme.minimumTarget)
-                            .accessibilityLabel("Close")
-                    }
-                }
+                .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, SupportTheme.Spacing.m)
+        .background(SupportTheme.surface, in: RoundedRectangle(cornerRadius: SupportTheme.cardRadius))
     }
 }
-
-// MARK: - Preview
-
-#if DEBUG
-#Preview {
-    ScrollView {
-        CopingKitsView(viewModel: CopingKitsViewModel.preview())
-            .padding(SupportTheme.Spacing.m)
-    }
-    .background(SupportTheme.surface)
-}
-#endif

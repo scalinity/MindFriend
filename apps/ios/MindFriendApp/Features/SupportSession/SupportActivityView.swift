@@ -417,15 +417,22 @@ struct SupportActivityChoiceButton: View {
             if let icon {
                 VStack(spacing: SupportTheme.Spacing.xs) {
                     if let area {
-                        SupportAreaIconTile(icon: icon, area: area)
+                        Image(systemName: icon).font(.title3.weight(.semibold))
+                            .foregroundStyle(area.palette.ink).accessibilityHidden(true)
                     } else {
                         Image(systemName: icon).font(.title2.weight(.medium)).accessibilityHidden(true)
                     }
-                    Text(title ?? template.title).fixedSize(horizontal: false, vertical: true)
+                    Text(title ?? template.title).foregroundStyle(SupportTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text(title ?? template.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(SupportTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: SupportTheme.minimumTarget, alignment: .leading)
+                    .contentShape(Rectangle())
             }
         }
             .frame(minHeight: SupportTheme.minimumTarget, alignment: .leading)

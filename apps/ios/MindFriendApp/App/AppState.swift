@@ -56,6 +56,9 @@ final class AppState: ObservableObject {
     // MARK: - Re-engagement
     @Published var showWelcomeBack: Bool = false
     @Published var absenceSummary: AbsenceSummary?
+    @Published private(set) var pendingWelcomeBack: AbsenceSummary?
+    private var shownCelebrationIDs: Set<UUID> = []
+    private var welcomeCheckOwner: UUID?
 
     // MARK: - Celebrations
     @Published var pendingCelebrations: [CelebrationEvent] = []
@@ -70,7 +73,7 @@ final class AppState: ObservableObject {
     func retryAccountScope() { accountEpoch &+= 1 }
 
     func setAuthenticated(user: UserProfile) {
-        if currentUser?.id != user.id { accountEpoch &+= 1; entitlementSnapshot = nil; pendingCelebrations = [] }
+        if currentUser?.id != user.id { resetAccountMoments(); accountEpoch &+= 1; entitlementSnapshot = nil }
         self.currentUser = user
         refreshProfileEntitlements(user, cached: false)
         self.authState = user.needsOnboarding ? .onboarding : .authenticated
@@ -81,7 +84,7 @@ final class AppState: ObservableObject {
 
     /// Set authenticated state with cached data (before network verification)
     func setAuthenticatedFromCache(user: UserProfile) {
-        if currentUser?.id != user.id { accountEpoch &+= 1; entitlementSnapshot = nil; pendingCelebrations = [] }
+        if currentUser?.id != user.id { resetAccountMoments(); accountEpoch &+= 1; entitlementSnapshot = nil }
         self.currentUser = user
         refreshProfileEntitlements(user, cached: true)
         self.authState = user.needsOnboarding ? .onboarding : .authenticated
@@ -93,7 +96,7 @@ final class AppState: ObservableObject {
         if currentUser != nil { accountEpoch &+= 1 }
         self.currentUser = nil
         self.entitlementSnapshot = nil
-        self.pendingCelebrations = []
+        resetAccountMoments()
         self.todayQuest = nil
         self.todayMood = nil
         self.todayActionPlan = nil
@@ -173,7 +176,51 @@ final class AppState: ObservableObject {
         self.showLevelUp = false
     }
 
+    private func resetAccountMoments() {
+        pendingCelebrations = []
+        shownCelebrationIDs.removeAll()
+        pendingWelcomeBack = nil
+        absenceSummary = nil
+        showWelcomeBack = false
+        welcomeCheckOwner = nil
+    }
+
+    func prepareWelcomeBack(for owner: UUID, readAbsence: () async throws -> AbsenceSummary?,
+                            recordVisit: () async throws -> SessionStartResult) async throws {
+        guard authenticatedAccountID == owner, welcomeCheckOwner != owner else { return }
+        let epoch = accountEpoch
+        welcomeCheckOwner = owner
+        do {
+            // Both RPCs use last_session_at. Recording the visit first would erase the absence.
+            let summary: AbsenceSummary?
+            do {
+                summary = try await readAbsence()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                Log.data.error("Could not load the welcome-back summary", error: error)
+                summary = nil
+            }
+            try Task.checkCancellation()
+            guard accountEpoch == epoch, authenticatedAccountID == owner else {
+                if accountEpoch == epoch { welcomeCheckOwner = nil }
+                return
+            }
+            let visit = try await recordVisit()
+            guard accountEpoch == epoch, authenticatedAccountID == owner else {
+                if accountEpoch == epoch { welcomeCheckOwner = nil }
+                return
+            }
+            guard visit.isReturning, let summary, summary.shouldShowWelcomeBack else { return }
+            pendingWelcomeBack = summary
+        } catch {
+            if accountEpoch == epoch { welcomeCheckOwner = nil }
+            throw error
+        }
+    }
+
     func showWelcomeBackModal(summary: AbsenceSummary) {
+        pendingWelcomeBack = nil
         self.absenceSummary = summary
         self.showWelcomeBack = true
     }
@@ -211,13 +258,20 @@ final class AppState: ObservableObject {
     // MARK: - Celebration Methods
 
     private let maxPendingCelebrations = 10
+    /// Milestones older than this are history, not a moment: they are never presented.
+    static let celebrationFreshness: TimeInterval = 48 * 60 * 60
 
-    func addCelebrations(_ celebrations: [CelebrationEvent]) {
-        // Filter out any that were already shown (have shownAt). Streak milestones stay on the
-        // server but are not shown. A response requested by an earlier account is dropped.
+    func addCelebrations(_ celebrations: [CelebrationEvent], now: Date = Date()) {
+        // Filter out any that were already shown (have shownAt) or are no longer recent.
+        // Streak milestones stay on the server but are not shown. A response requested by an
+        // earlier account is dropped. The shell and an in-place trigger can report the same
+        // event, so each id is queued once.
         guard let owner = currentUser?.id else { return }
+        var queued = shownCelebrationIDs.union(pendingCelebrations.map(\.id))
         let newCelebrations = celebrations.filter {
             $0.userId == owner && $0.shownAt == nil && $0.celebrationType != .streakMilestone
+                && (0..<Self.celebrationFreshness).contains(now.timeIntervalSince($0.createdAt))
+                && queued.insert($0.id).inserted
         }
         // Limit queue size to prevent memory issues or overwhelming UX
         let spaceAvailable = maxPendingCelebrations - pendingCelebrations.count
@@ -226,7 +280,8 @@ final class AppState: ObservableObject {
     }
 
     func removeCelebration(id: UUID) {
-        self.pendingCelebrations.removeAll { $0.id == id }
+        if pendingCelebrations.contains(where: { $0.id == id }) { shownCelebrationIDs.insert(id) }
+        pendingCelebrations.removeAll { $0.id == id }
     }
 
     // MARK: - Widget Sync

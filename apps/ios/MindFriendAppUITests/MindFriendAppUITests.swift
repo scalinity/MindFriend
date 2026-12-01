@@ -113,6 +113,22 @@ final class MindFriendAppUITests: XCTestCase {
         XCTAssertTrue(signInWithEmailButton.isHittable, "Email sign-in button should be hittable")
     }
 
+    func testSignInAtLargestTextInLightAndDark() throws {
+        for appearance in ["light", "dark"] {
+            app.launchArguments = ["--auth-ui-test", "--support-text-size", "accessibility5", "--support-appearance", appearance]
+            app.launch()
+            XCTAssertTrue(app.staticTexts["MindFriend"].waitForExistence(timeout: 20))
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Sign-in-accessibility5-" + appearance
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            try app.performAccessibilityAudit(for: [.textClipped, .hitRegion, .contrast])
+            app.swipeUp()
+            XCTAssertTrue(app.buttons["Continue with Email"].isHittable)
+            app.terminate()
+        }
+    }
+
     func testRelaunchStartsAtSignedOutFixture() {
         app.launch()
         XCTAssertTrue(app.buttons["Continue with Email"].waitForExistence(timeout: 5))
@@ -683,6 +699,40 @@ final class SupportSessionFlowUITests: XCTestCase {
     }
 
     /// Every destination at every text size: the four destinations stay reachable and each screen is captured.
+    func testExploreOpensACopingKitAndShowsItsConfirmedCompletion() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--support-session-ui-test", "--support-fixture-run", UUID().uuidString,
+                               "--support-fixture-screen", "coping-kits"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 20))
+        open("Explore", in: app)
+        for label in ["Practices", "Coping kits", "Grounding practice"] {
+            let control = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", label)).firstMatch
+            XCTAssertTrue(reveal(control, in: app), "\(label)\n" + app.debugDescription)
+            control.tap()
+        }
+        tap("Start Kit", in: app)
+        XCTAssertTrue(app.staticTexts["Name one thing you can see."].waitForExistence(timeout: 8), app.debugDescription)
+        tap("Continue", in: app)
+        XCTAssertTrue(app.staticTexts["Well done"].waitForExistence(timeout: 8), app.debugDescription)
+        capture("Completed coping kit", app: app)
+    }
+
+    func testReturningAccountCanOpenItsWelcomeAndReturnToToday() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--support-session-ui-test", "--support-fixture-run", UUID().uuidString,
+                               "--support-fixture-screen", "returning"]
+        app.launch()
+        let welcome = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "While you were away")).firstMatch
+        XCTAssertTrue(welcome.waitForExistence(timeout: 20), app.debugDescription)
+        welcome.tap()
+        XCTAssertTrue(app.staticTexts["Someone sent you a hug"].waitForExistence(timeout: 8))
+        capture("Welcome back", app: app)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 8))
+        XCTAssertFalse(welcome.exists)
+    }
+
     func testEveryDestinationAtEveryTextSize() throws {
         continueAfterFailure = false
         let appearance = ProcessInfo.processInfo.environment["SUPPORT_APPEARANCE"] ?? "light"
@@ -718,8 +768,8 @@ final class SupportSessionFlowUITests: XCTestCase {
                 // A long page's lower rows sit behind the floating glass tab bar until scrolled;
                 // the audit measures them through the glass. Other findings still fail.
                 if issue.auditType == .contrast, let frame = issue.element?.frame, frame.intersects(tabBar) { return true }
-                XCTFail("\(destination) [\(label) \(appearance) \(size)]: \(issue.auditType) \(issue.compactDescription) — \(issue.element?.debugDescription ?? "no element")")
-                return true
+                print("\(destination) [\(label) \(appearance) \(size)]: \(issue.detailedDescription) — \(issue.element?.debugDescription ?? "no element")")
+                return false
             }
         }
     }

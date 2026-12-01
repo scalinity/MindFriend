@@ -1002,16 +1002,12 @@ struct HomeView: View {
 
     private func checkReengagement() async {
         do {
-            // Record session start and get absence info
-            let sessionResult = try await container.supabaseDataService.recordSessionStart()
-
-            // If user is returning after 3+ days, fetch detailed absence summary
-            if sessionResult.isReturning {
-                if let absenceSummary = try await container.supabaseDataService.checkUserAbsence() {
-                    await MainActor.run {
-                        appState.showWelcomeBackModal(summary: absenceSummary)
-                    }
-                }
+            guard let owner = appState.authenticatedAccountID else { return }
+            try await appState.prepareWelcomeBack(for: owner,
+                readAbsence: { try await container.supabaseDataService.checkUserAbsence() },
+                recordVisit: { try await container.supabaseDataService.recordSessionStart() })
+            if let summary = appState.pendingWelcomeBack {
+                appState.showWelcomeBackModal(summary: summary)
             }
         } catch is CancellationError {
             // Task cancelled - ignore silently
@@ -2052,7 +2048,7 @@ struct InviteBuddyPrompt: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(.primary)
 
-                    Text("3x more likely to reach goals together!")
+                    Text("Share a practice or send a little encouragement.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

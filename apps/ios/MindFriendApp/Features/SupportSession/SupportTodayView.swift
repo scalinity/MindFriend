@@ -18,14 +18,22 @@ struct SupportTodayView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: SupportTheme.Spacing.l) {
-                    VStack(alignment: .leading, spacing: SupportTheme.Spacing.xxs) {
-                        Text(SupportGreeting.text(displayName: appState.currentUser?.displayName))
-                            .font(.largeTitle.weight(.semibold)).foregroundStyle(SupportTheme.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("A little room for what matters to you.")
-                            .font(.body).foregroundStyle(SupportTheme.textSecondary)
-                    }
+                    Text(SupportGreeting.text(displayName: appState.currentUser?.displayName))
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .foregroundStyle(SupportTheme.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
                     focusCard
+                    if let summary = appState.pendingWelcomeBack {
+                        Button {
+                            appState.showWelcomeBackModal(summary: summary)
+                        } label: {
+                            SupportRowLabel(title: String(localized: "Welcome back"),
+                                subtitle: String(localized: "While you were away"),
+                                icon: "hand.wave", area: .quests)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.supportSecondary)
+                    }
                     if simplerView {
                         Button("Turn off simpler view") {
                             SupportSimplerViewPreference.setEnabled(false, ownerID: coordinator.identity.ownerID)
@@ -75,15 +83,27 @@ struct SupportTodayView: View {
 
     private var focusCard: some View {
         VStack(alignment: .leading, spacing: SupportTheme.Spacing.m) {
+            Label {
+                if let session = resumable {
+                    Text(Date().timeIntervalSince(session.updatedAt) > 14 * 86_400 ? "Previous session available" : "Continue where you left off")
+                } else {
+                    Text("What would help right now?")
+                }
+            } icon: {
+                Image(systemName: resumable == nil ? "bubble.left.and.bubble.right" : "text.bubble")
+                    .foregroundStyle(SupportTheme.accent)
+                    .accessibilityHidden(true)
+            }
+            .font(.title2.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+
             if let session = resumable {
-                Text(Date().timeIntervalSince(session.updatedAt) > 14 * 86_400 ? "Previous session available" : "Continue where you left off")
-                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Text(resumeLabel(session)).foregroundStyle(SupportTheme.textSecondary)
                 Button("Continue") { resume(session) }.buttonStyle(.supportPrimary)
-                Button("Start something else") { startConversation() }.frame(minHeight: SupportTheme.minimumTarget)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: SupportTheme.Spacing.m) { sessionActions(session) }
-                    VStack(alignment: .leading, spacing: SupportTheme.Spacing.xs) { sessionActions(session) }
+                    HStack(spacing: SupportTheme.Spacing.l) { sessionActions(session) }
+                        .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 0) { sessionActions(session) }
                 }
                 .font(.subheadline)
                 if coordinator.unfinishedSessions.count > 1 {
@@ -92,21 +112,29 @@ struct SupportTodayView: View {
                     }.frame(minHeight: SupportTheme.minimumTarget)
                 }
             } else {
-                Text("What would help right now?").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Text("We can talk it through or try one small thing.").foregroundStyle(SupportTheme.textSecondary)
                 Button("Start a conversation") { startConversation() }.buttonStyle(.supportPrimary)
             }
         }
         .disabled(isWorking)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .supportCard()
+        .padding(SupportTheme.Spacing.m)
+        .background(
+            LinearGradient(colors: [SupportTheme.Area.voice.palette.tint, SupportTheme.surface],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: SupportTheme.cardRadius)
+        )
     }
 
+    @ViewBuilder
     private func sessionActions(_ session: SupportSession) -> some View {
-        Group {
-            NavigationLink("View session") { SupportSessionDetailView(sessionID: session.id) }
-                .frame(minHeight: SupportTheme.minimumTarget)
-            Button("Close session") { closeCandidate = session }
+        NavigationLink("View session") { SupportSessionDetailView(sessionID: session.id) }
+            .frame(minHeight: SupportTheme.minimumTarget)
+        Menu {
+            Button("Start something else") { startConversation() }
+            Button("Close session", role: .destructive) { closeCandidate = session }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
                 .frame(minHeight: SupportTheme.minimumTarget)
         }
     }
@@ -148,18 +176,28 @@ struct SupportTodayView: View {
             }
             .buttonStyle(.supportSecondary)
             .fixedSize(horizontal: false, vertical: true)
-            // These existing session entries stay available without competing with conversation.
-            SupportActivityChoiceButton(template: .groundPresentV1, origin: .today, title: "Settle for a moment")
-                .frame(minHeight: SupportTheme.minimumTarget)
-            SupportActivityChoiceButton(template: .chooseStepV1, origin: .today, title: "Choose a next step")
-                .frame(minHeight: SupportTheme.minimumTarget)
+            let secondaryLayout = quickTilesFitAcross && typeSize <= .large
+                ? AnyLayout(HStackLayout(spacing: SupportTheme.Spacing.m))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            secondaryLayout { additionalPractices }
         }
+    }
+
+    @ViewBuilder
+    private var additionalPractices: some View {
+        SupportActivityChoiceButton(template: .groundPresentV1, origin: .today, title: String(localized: "Settle for a moment"))
+        SupportActivityChoiceButton(template: .chooseStepV1, origin: .today, title: String(localized: "Choose a next step"))
     }
 
     private func quickLabel(_ title: String, icon: String, area: SupportTheme.Area) -> some View {
         VStack(spacing: SupportTheme.Spacing.xs) {
-            SupportAreaIconTile(icon: icon, area: area)
-            Text(title).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(area.palette.ink)
+                .accessibilityHidden(true)
+            Text(title)
+                .foregroundStyle(SupportTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         // Equal-height tiles: each fills the row, which takes the tallest tile's height, with its content centred.
         .frame(maxWidth: .infinity, maxHeight: .infinity)

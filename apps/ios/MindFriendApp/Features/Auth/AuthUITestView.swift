@@ -18,6 +18,8 @@ struct AuthUITestView: View {
             throw AuthError.invalidCredentials
         })
         .environmentObject(appState)
+        .dynamicTypeSize(SupportSessionUIFixture.value(after: "--support-text-size") == nil
+            ? .xSmall ... .accessibility5 : SupportSessionUIFixture.textSizeRange)
     }
 }
 

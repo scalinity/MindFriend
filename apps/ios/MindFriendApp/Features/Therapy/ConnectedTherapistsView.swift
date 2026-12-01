@@ -23,11 +23,14 @@ struct ConnectedTherapistsView: View {
             .navigationTitle("My Therapists")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        viewModel.showingInviteSheet = true
-                    } label: {
-                        Image(systemName: "plus")
+                if Constants.therapistInvitesAvailable {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            viewModel.showingInviteSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Invite a Therapist")
                     }
                 }
             }
@@ -58,25 +61,29 @@ struct ConnectedTherapistsView: View {
                 .font(.title2)
                 .fontWeight(.semibold)
 
-            Text("Connect with your therapist to share your wellness progress securely.")
+            Text(Constants.therapistInvitesAvailable
+                 ? "Connect with your therapist to share your wellness progress securely."
+                 : "Therapist invitations are currently unavailable.")
                 .font(.body)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
 
-            Button {
-                viewModel.showingInviteSheet = true
-            } label: {
-                Label("Invite a Therapist", systemImage: "envelope")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.accentColor)
-                    .cornerRadius(12)
+            if Constants.therapistInvitesAvailable {
+                Button {
+                    viewModel.showingInviteSheet = true
+                } label: {
+                    Label("Invite a Therapist", systemImage: "envelope")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.accentColor)
+                        .cornerRadius(12)
+                }
+                .padding(.horizontal, 40)
+                .padding(.top, 10)
             }
-            .padding(.horizontal, 40)
-            .padding(.top, 10)
         }
     }
 
@@ -124,12 +131,14 @@ struct ConnectedTherapistsView: View {
             }
 
             // Invite button at bottom
-            Section {
-                Button {
-                    viewModel.showingInviteSheet = true
-                } label: {
-                    Label("Invite Another Therapist", systemImage: "plus.circle.fill")
-                        .font(.headline)
+            if Constants.therapistInvitesAvailable {
+                Section {
+                    Button {
+                        viewModel.showingInviteSheet = true
+                    } label: {
+                        Label("Invite Another Therapist", systemImage: "plus.circle.fill")
+                            .font(.headline)
+                    }
                 }
             }
         }

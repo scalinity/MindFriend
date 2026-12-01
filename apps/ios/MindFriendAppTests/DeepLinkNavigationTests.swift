@@ -392,6 +392,96 @@ final class DeepLinkNavigationTests: XCTestCase {
         XCTAssertTrue(state.pendingCelebrations.isEmpty)
     }
 
+    func testWelcomeBackReadsThePreviousVisitBeforeRecordingTheNewOne() async throws {
+        let state = AppState()
+        let user = profile(tier: "free")
+        state.setAuthenticated(user: user)
+        let summary = AbsenceSummary(absenceDays: 5, lapseTier: .briefBreak, hugsReceived: 0,
+                                     circlePosts: 0, friendMilestones: [])
+        var visits = 0
+        for _ in 0..<2 {
+            try await state.prepareWelcomeBack(for: user.id, readAbsence: { visits == 0 ? summary : nil },
+                recordVisit: {
+                    visits += 1
+                    return SessionStartResult(previousAbsenceDays: 5, lapseTier: .briefBreak, isReturning: true)
+                })
+        }
+        XCTAssertEqual(visits, 1)
+        XCTAssertEqual(state.pendingWelcomeBack, summary)
+        state.setUnauthenticated()
+        XCTAssertNil(state.pendingWelcomeBack)
+        XCTAssertNil(state.absenceSummary)
+    }
+
+    func testWelcomeBackDropsAnAccountChangeDuringTheRead() async throws {
+        let state = AppState()
+        let user = profile(tier: "free")
+        state.setAuthenticated(user: user)
+        try await state.prepareWelcomeBack(for: user.id, readAbsence: {
+            state.setUnauthenticated()
+            return nil
+        }, recordVisit: {
+            XCTFail("A stale read must never record a visit for the next account")
+            return SessionStartResult(previousAbsenceDays: 0, lapseTier: .active, isReturning: false)
+        })
+        XCTAssertNil(state.pendingWelcomeBack)
+    }
+
+    func testWelcomeBackStillRecordsAnActiveVisitAfterAFailedRead() async throws {
+        let state = AppState()
+        let user = profile(tier: "free")
+        state.setAuthenticated(user: user)
+        var visits = 0
+        try await state.prepareWelcomeBack(for: user.id, readAbsence: { throw URLError(.timedOut) },
+            recordVisit: {
+                visits += 1
+                return .init(previousAbsenceDays: 0, lapseTier: .active, isReturning: false)
+            })
+        XCTAssertEqual(visits, 1)
+        XCTAssertNil(state.pendingWelcomeBack)
+    }
+
+    func testWelcomeBackRetriesAFailedVisitAndDropsAnAccountSwitchDuringTheWrite() async throws {
+        let state = AppState()
+        let user = profile(tier: "free")
+        state.setAuthenticated(user: user)
+        var reads = 0
+        do {
+            try await state.prepareWelcomeBack(for: user.id, readAbsence: { reads += 1; return nil },
+                                               recordVisit: { throw URLError(.timedOut) })
+            XCTFail("The failed write should be reported")
+        } catch {}
+        try await state.prepareWelcomeBack(for: user.id, readAbsence: {
+            reads += 1
+            return .init(absenceDays: 7, lapseTier: .briefBreak, hugsReceived: 1, circlePosts: 0, friendMilestones: [])
+        }, recordVisit: {
+            state.setUnauthenticated()
+            return .init(previousAbsenceDays: 7, lapseTier: .briefBreak, isReturning: true)
+        })
+        XCTAssertEqual(reads, 2)
+        XCTAssertNil(state.pendingWelcomeBack)
+    }
+
+    func testOnlyRecentUnseenCelebrationsAreQueuedOnce() {
+        let state = AppState()
+        let user = profile(tier: "free")
+        state.setAuthenticated(user: user)
+        let now = Date()
+        func event(id: UUID = UUID(), age: TimeInterval) -> CelebrationEvent {
+            CelebrationEvent(id: id, userId: user.id, celebrationType: .levelUp, value: 2, badgeId: nil,
+                             shownAt: nil, sharedToCircle: false, sharedExternally: false,
+                             circlePostId: nil, createdAt: now.addingTimeInterval(-age))
+        }
+        let recent = event(age: 60)
+        // A backlog row from before 2.0 and the same event reported by the shell and a trigger.
+        state.addCelebrations([event(age: 30 * 24 * 60 * 60), recent, recent], now: now)
+        state.addCelebrations([recent], now: now)
+        XCTAssertEqual(state.pendingCelebrations.map(\.id), [recent.id])
+        state.removeCelebration(id: recent.id)
+        state.addCelebrations([recent], now: now)
+        XCTAssertTrue(state.pendingCelebrations.isEmpty)
+    }
+
     func testServerQuotaDayResetsAtUTCMidnight() throws {
         let formatter = ISO8601DateFormatter()
         let evening = try XCTUnwrap(formatter.date(from: "2026-11-09T18:30:00-05:00"))
@@ -443,19 +533,28 @@ final class BuddyInviteMessageTests: XCTestCase {
     func testTheInviteTextCarriesTheStoredCodeAndAWorkingLink() throws {
         let code = "CYK4GF"
         let body = BuddyInviteMessage.body(code: code)
-        XCTAssertTrue(body.contains("https://getmindfriend.app/buddy/CYK4GF"))
-        XCTAssertTrue(body.contains("enter my code CYK4GF"))
+        XCTAssertTrue(body.contains(code))
+        XCTAssertTrue(body.contains("https://apps.apple.com/app/id6758198271"), "Links to the App Store listing")
+        XCTAssertFalse(body.contains("/buddy/"), "The /buddy/<code> web page is not deployed")
+        XCTAssertTrue(body.contains("Buddy"))
         XCTAssertFalse(body.contains("\u{2014}"), "No em dashes in user-facing text")
-        // The web page hands the same code to the app's own link.
+        // Existing app links still resolve the stored code.
         let appLink = try XCTUnwrap(URL(string: "mindfriend://buddy/\(code)"))
         XCTAssertEqual(DeepLinkRouter().parseURL(appLink), .buddy(code: code))
+    }
+
+    func testTherapistInvitesStayOffUntilTheBackendCanCompleteThem() {
+        // therapist-accept and the /therapist/accept page are not deployed, so the app must not
+        // offer a new invitation that can never be accepted.
+        XCTAssertFalse(Constants.therapistInvitesAvailable)
     }
 
     func testTextAndEmailFallBackToTheShareSheetWhenThePhoneCannotSend() {
         // The simulator has no Messages or Mail account, so both use the share sheet with the same text.
         for method in [BuddyRelationship.InviteMethod.sms, .email] {
-            if case .share(let text) = BuddyInviteComposer.make(method: method, contact: "dad@example.com", code: "CYK4GF") {
+            if case .share(let text, let code) = BuddyInviteComposer.make(method: method, contact: "dad@example.com", code: "CYK4GF") {
                 XCTAssertEqual(text, BuddyInviteMessage.body(code: "CYK4GF"))
+                XCTAssertEqual(code, "CYK4GF")
             } else {
                 XCTFail("Expected the share sheet on a device that cannot send \(method)")
             }

@@ -46,7 +46,8 @@ struct MindFriendApp: App {
 
     private var appColorScheme: ColorScheme? {
         #if DEBUG
-        if SupportSessionUIFixture.isEnabled {
+        if SupportSessionUIFixture.isEnabled || (ProcessInfo.processInfo.arguments.contains("--auth-ui-test")
+            && SupportSessionUIFixture.value(after: "--support-appearance") != nil) {
             return SupportSessionUIFixture.value(after: "--support-appearance") == "dark" ? .dark : .light
         }
         #endif

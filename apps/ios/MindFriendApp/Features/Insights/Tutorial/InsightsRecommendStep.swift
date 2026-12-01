@@ -17,14 +17,17 @@ struct InsightsRecommendStep: View {
     var body: some View {
         TutorialStepView(
             icon: "sparkles",
-            iconColor: SupportTheme.accent,
+            iconColor: SupportTheme.Area.insights.palette.ink,
             headline: "AI Recommendations",
             subheadline: "Get personalized suggestions based on your patterns and progress.",
             primaryLabel: "View Your Insights",
             primaryAction: onComplete
         ) {
             VStack(spacing: SupportTheme.Spacing.xs) {
-                // Example recommendations
+                Text("Example suggestions")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(Array(recommendations.enumerated()), id: \.element.title) { index, rec in
                     HStack(alignment: .top, spacing: SupportTheme.Spacing.s) {
                         Image(systemName: rec.icon)
@@ -33,9 +36,9 @@ struct InsightsRecommendStep: View {
                             .frame(minWidth: 28)
 
                         VStack(alignment: .leading, spacing: SupportTheme.Spacing.xxs) {
-                            Text(rec.title)
+                            Text(LocalizedStringKey(rec.title))
                                 .font(.subheadline.weight(.medium))
-                            Text(rec.description)
+                            Text(LocalizedStringKey(rec.description))
                                 .font(.caption)
                                 .foregroundStyle(SupportTheme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -54,14 +57,7 @@ struct InsightsRecommendStep: View {
                     )
                 }
 
-                // Note
-                Text("Recommendations update weekly based on your activity")
-                    .font(.caption)
-                    .foregroundStyle(SupportTheme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SupportTheme.Spacing.m)
-                    .opacity(showRecommendations ? 1 : 0)
+
             }
             .padding(.horizontal, SupportTheme.Spacing.m)
             .onAppear { showRecommendations = true }
@@ -70,9 +66,9 @@ struct InsightsRecommendStep: View {
 
     private var recommendations: [(icon: String, color: Color, title: String, description: String)] {
         [
-            ("moon.stars", SupportTheme.accent, "Try evening exercises", "Your mood dips in the evening - calming exercises might help."),
-            ("figure.walk", SupportTheme.accent, "Movement boost", "Physical activity correlates with your best mood days."),
-            ("person.2", SupportTheme.accent, "Social connection", "Consider reaching out to your circle more often.")
+            ("moon.stars", SupportTheme.Area.sleep.palette.ink, "Wind down", "Try an evening breathing exercise."),
+            ("figure.walk", SupportTheme.Area.exercises.palette.ink, "Movement", "Make time for a short walk."),
+            ("person.2", SupportTheme.Area.people.palette.ink, "Connection", "Check in with someone in your circle.")
         ]
     }
 }

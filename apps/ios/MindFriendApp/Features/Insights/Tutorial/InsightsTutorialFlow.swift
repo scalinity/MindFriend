@@ -11,7 +11,6 @@ import SwiftUI
 /// Main container for the Insights tutorial walkthrough
 struct InsightsTutorialFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject var container: DependencyContainer
 
     let onComplete: () -> Void
 
@@ -27,24 +26,29 @@ struct InsightsTutorialFlow: View {
         VStack(spacing: 0) {
             ProgressView(value: currentStep.progress)
                 .progressViewStyle(.linear)
-                .tint(SupportTheme.accent)
+                .tint(SupportTheme.Area.insights.palette.ink)
                 .padding(.horizontal, SupportTheme.Spacing.m)
                 .padding(.top, SupportTheme.Spacing.xl)
 
-            Group {
-                switch currentStep {
-                case .summary:
-                    InsightsSummaryStep(onNext: advanceStep, onSkip: skipTutorial)
-                case .trends:
-                    InsightsTrendsStep(onNext: advanceStep, onSkip: skipTutorial)
-                case .recommend:
-                    InsightsRecommendStep(onComplete: completeTutorial)
+            GeometryReader { geometry in
+                ScrollView {
+                    Group {
+                        switch currentStep {
+                        case .summary:
+                            InsightsSummaryStep(onNext: advanceStep, onSkip: skipTutorial)
+                        case .trends:
+                            InsightsTrendsStep(onNext: advanceStep, onSkip: skipTutorial)
+                        case .recommend:
+                            InsightsRecommendStep(onComplete: completeTutorial)
+                        }
+                    }
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, SupportTheme.Spacing.m)
+                    .frame(minHeight: geometry.size.height)
                 }
             }
-            .transition(reduceMotion ? .opacity : .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal: .move(edge: .leading).combined(with: .opacity)
-            ))
+            .id(currentStep)
         }
         .background(SupportTheme.canvas)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeInOut(duration: 0.3), value: currentStep)

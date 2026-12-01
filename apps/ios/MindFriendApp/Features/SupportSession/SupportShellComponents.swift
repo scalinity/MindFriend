@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Supabase
 
 // MARK: - Feature switch
 
@@ -96,7 +97,7 @@ enum SupportSection: String, CaseIterable {
 /// Pure data (no view construction) so the route map is testable; views are built by `SupportDestinationView`.
 enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
     // Explore → Practices
-    case exerciseLibrary, quickBreathing, microMoments, sensoryToolkit, journal, sleep
+    case exerciseLibrary, quickBreathing, microMoments, sensoryToolkit, journal, sleep, copingKits
     case generatedForYou, creativeHub, liveSessions, quote
     // Explore → Programs and Pathways
     case programs, therapeuticPrograms, questArcs, pathways
@@ -128,7 +129,7 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
 
     var section: SupportSection {
         switch self {
-        case .exerciseLibrary, .quickBreathing, .microMoments, .sensoryToolkit, .journal, .sleep,
+        case .exerciseLibrary, .quickBreathing, .microMoments, .sensoryToolkit, .journal, .sleep, .copingKits,
              .generatedForYou, .creativeHub, .liveSessions, .quote:
             return .practices
         case .programs, .therapeuticPrograms, .questArcs, .pathways:
@@ -165,6 +166,8 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
             return .exercises
         case .sensoryToolkit:
             return .sensory
+        case .copingKits:
+            return .copingKits
         case .journal, .privateVault, .memoryVault, .creativeHub, .quote:
             return .journal
         case .dailyQuest, .questArcs, .programs, .therapeuticPrograms, .pathways, .achievements, .badges,
@@ -188,6 +191,7 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
         case .quickBreathing: return String(localized: "Quick breathing")
         case .microMoments: return String(localized: "Micro-moments")
         case .sensoryToolkit: return String(localized: "Sensory toolkit")
+        case .copingKits: return String(localized: "Coping kits")
         case .journal: return String(localized: "Journal")
         case .sleep: return String(localized: "Sleep")
         case .sleepTracking: return String(localized: "Sleep tracking")
@@ -286,6 +290,7 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
         case .quickBreathing: return "lungs.fill"
         case .microMoments: return "timer"
         case .sensoryToolkit: return "hand.raised.fill"
+        case .copingKits: return "heart.circle.fill"
         case .journal: return "book.closed"
         case .sleep: return "moon.fill"
         case .sleepTracking: return "bed.double.fill"
@@ -355,6 +360,7 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
         case .quickBreathing: return ["breathe", "calm", "breath"]
         case .microMoments: return ["micro", "quick", "moment"]
         case .sensoryToolkit: return ["sensory", "audio", "tactile", "visual"]
+        case .copingKits: return ["coping", "kit", "grounding", "anxiety", "stress", "sadness", "focus", "calm"]
         case .journal: return ["write", "voice journal", "voice", "text journal", "diary", "prompts"]
         case .sleep: return ["bedtime", "story", "wind down", "quotes"]
         case .sleepTracking: return ["sleep dashboard", "rest"]
@@ -447,6 +453,7 @@ enum SupportDestination: String, Codable, CaseIterable, Hashable, Identifiable {
         case .quickBreathing: return "Deep link breathing · micro-moment player"
         case .microMoments: return "Deep link micro"
         case .sensoryToolkit: return "Home SensoryToolkitCard"
+        case .copingKits: return "Explore → Practices → Coping kits"
         case .journal: return "Deep link journal (text JournalListView; voice via Create hub)"
         case .sleep: return "Profile → Features → Sleep · deep link sleep"
         case .sleepTracking: return "Home SleepHomeCard (SleepDashboardView)"
@@ -1221,6 +1228,7 @@ struct SupportDestinationView: View {
         case .quickBreathing: QuickBreathingView()
         case .microMoments: MicroMomentsHubView(supabase: container.supabase)
         case .sensoryToolkit: SensoryHomeView()
+        case .copingKits: SupportCopingKitsHub()
         case .journal: SupportJournalHub()
         case .sleep: SleepTabView(contentIdToPlay: .constant(nil))
         case .sleepTracking: SleepDashboardView().environmentObject(container)
@@ -1338,5 +1346,22 @@ struct SupportPinnedDestinationView: View {
             guard !Task.isCancelled, owner == appState.currentUser?.id, epoch == appState.accountEpoch else { return }
             isLoading = false
         }
+    }
+}
+
+
+/// Explore → Practices → Coping kits: the full catalog with start, play, complete and resume.
+struct SupportCopingKitsHub: View {
+    @EnvironmentObject private var container: DependencyContainer
+
+    var body: some View {
+        ScrollView {
+            CopingKitsView(viewModel: CopingKitsViewModel(service: CopingKitService(supabase: container.supabase)))
+                .frame(maxWidth: SupportTheme.readableWidth)
+                .padding(SupportTheme.Spacing.m)
+                .frame(maxWidth: .infinity)
+        }
+        .navigationTitle(SupportDestination.copingKits.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

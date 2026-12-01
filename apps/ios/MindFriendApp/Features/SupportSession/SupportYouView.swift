@@ -53,6 +53,8 @@ struct SupportYouView: View {
                 settingsSection
                 helpSection
             }
+            .padding(.bottom, SupportTheme.Spacing.xxs)
+            .background(SupportTheme.canvas)
             .supportCanvas()
             .supportScreen()
             .foregroundStyle(SupportTheme.textPrimary)
@@ -121,21 +123,29 @@ struct SupportYouView: View {
     }
 
     private var progressSection: some View {
-        Section(SupportSection.progress.title) {
+        Section {
             // Summary from real account stats only; nothing is shown as a score or judgment.
-            (typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: SupportTheme.Spacing.m))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: SupportTheme.Spacing.m))) {
-                    summaryItem(value: appState.currentUser?.stats?.level, label: String(localized: "Level"))
-                    summaryItem(
-                        value: appState.currentUser?.stats?.totalQuestsCompleted, label: String(localized: "Quests"))
-                    summaryItem(value: badgeCount, label: String(localized: "Badges"))
-                }
-                .accessibilityElement(children: .contain)
+            if appState.currentUser?.stats != nil || badgeCount != nil {
+                (typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: SupportTheme.Spacing.m))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: SupportTheme.Spacing.m))) {
+                        summaryItem(value: appState.currentUser?.stats?.level, label: String(localized: "Level"))
+                        summaryItem(
+                            value: appState.currentUser?.stats?.totalQuestsCompleted, label: String(localized: "Quests"))
+                        summaryItem(value: badgeCount, label: String(localized: "Badges"))
+                    }
+                    .accessibilityElement(children: .contain)
+            }
             ForEach(SupportDestination.destinations(in: .progress)) { destination in
                 pinnableRow(destination)
             }
             extensionRows(in: .progress)
+        } header: {
+            Text(SupportSection.progress.title)
+                .font(.headline)
+                .foregroundStyle(SupportTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
         }
         .listRowBackground(SupportTheme.surface)
     }
@@ -217,13 +227,22 @@ struct SupportYouView: View {
 
     /// Pinning lives on the opened page's toolbar; the row only shows that it is pinned.
     private func pinnableRow(_ destination: SupportDestination) -> some View {
-        HStack {
-            NavigationLink(value: destination) { SupportRowLabel(destination) }
-            if pins.isPinned(destination) {
-                Image(systemName: "pin.fill").font(.caption).foregroundStyle(SupportTheme.accent)
+        Button { navigator.youPath.append(destination) } label: {
+            HStack {
+                SupportRowLabel(destination)
+                Spacer(minLength: SupportTheme.Spacing.s)
+                if pins.isPinned(destination) {
+                    Image(systemName: "pin.fill").foregroundStyle(SupportTheme.accent)
+                        .accessibilityHidden(true)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SupportTheme.textSecondary)
                     .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private var helpSection: some View {
