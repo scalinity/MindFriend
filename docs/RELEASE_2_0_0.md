@@ -2,6 +2,21 @@
 
 This file records the 2.0.0 release work: the crisis-send fix, branch cleanup, three bugs reported on the App Store build (habit reminders, the Night Owl badge, buddy invites), the side-by-side audit against 1.0.5, the return of per-area color, release checks and the Release archive. Times are US Eastern.
 
+## December 1 production rollout
+
+**Submitted to Apple App Review.** Apple lists version **2.0.0 (202612011715)** as **Waiting for Review**, submitted December 1, 2026 at **6:23 PM EST**. App Store Connect saved **Automatically release this version** and **Release update to all users immediately**. [Apple submission 3931da60-b90d-4f4f-8dd8-003cc7ebc0d6](https://appstoreconnect.apple.com/apps/6758198271/distribution/reviewsubmissions/details/3931da60-b90d-4f4f-8dd8-003cc7ebc0d6)
+
+Build 202612011715 adds Coping Kits to Explore → Practices. A kit can resume at its saved step, confirm completion, and save feedback independently. Today offers a welcome-back summary after a qualifying absence. The redesigned sign-in screen, Today actions and Weekly Insights walkthrough use the existing MindFriend palette and support larger text. Buddy invitations share the stored code with an App Store download link. The Buddy page offers an “Enter a buddy code” action. The directory keeps therapist profiles and rates visible while booking and invitations are unavailable.
+
+- Commit `aea13290` contains migrations `20261201090000` and `20261201091000` and the two relevant Edge functions. Both migrations are recorded on the production project, `zfaucivtzfwnrijsbfug`. Both `track-coping-kit` and `get-coping-kits` advanced from version 28 to version 29 with JWT verification enabled. The downloaded version 29 sources and dependencies matched the release checkout byte for byte.
+- All 22 isolated SQL suites passed, including concurrent completion of one run. The tracking handler test and both Deno type checks passed. In production a rolled-back transaction exercised owner pinning, feedback, visit recording, every step of a real free catalog kit and repeat completion. The receipt matched and the XP balance increased exactly once. The probe verified its temporary account and receipt disappeared on rollback. Both functions answered preflight with HTTP 200 and a signed-out request with HTTP 401.
+- The iOS release source is `c4b2507e`. The final simulator unit run on the iPhone 17 Pro passed 1,676 tests, skipped three StoreKit transaction probes and recorded zero failures. The simulator reported invalid device verification for those probes. The largest accessibility text size was exercised on sign-in in both appearances, and the returning-account welcome and complete Coping Kits flow were exercised with UI fixtures.
+- The distribution archive and its Watch app, widget and complication passed strict signature validation. All four bundles report 2.0.0 (202612011715). The app executable SHA-256 begins `06b16dbb64d6`. The archive contains the production Supabase configuration and the Spanish and Brazilian Portuguese Explore labels. Sentry accepted the debug symbols. Four simulator UI flows passed on the final distribution source, plus a separate sign-in test in light and dark appearances.
+- A separate four-tab accessibility audit passed Today and Chat. It flagged possible clipping on the Explore search field, Dynamic Type on the You progress heading, and one contrast issue on You without identifying an element. A UI test measured both reported text elements growing by more than 50% at the largest accessibility size and confirmed searching for a kit and clearing the query worked. The full-audit result is retained.
+- App Store Connect showed the Paid Apps Agreement as Active and all six MindFriend Premium subscriptions as Approved. Live purchase, server verification and restore are tracked in issue #17.
+- Xcode uploaded the exact archive at 6:16 PM EST on December 1. The paired iPhone 16 Pro Max refused installation while locked, so a physical launch is unverified.
+- Release evidence and the recovery procedure are in the project’s ignored `artifacts/polish-20261201/` folder. It includes both original production function bundles, prior database definitions and grants, checksums, test logs and Apple receipts.
+
 ## Phase 0: Inventory (13 November 2026, 8:09 PM EST)
 
 ### Repository
@@ -279,18 +294,18 @@ MindFriend 2.0 is a fresh start, built around four places: Today, Chat, Explore 
 - The 2.0.0 archive is cut from `main` after #117 and this PR merge, to `~/Library/Developer/Xcode/Archives/2026-11-27/MindFriend 2.0.0 (202611270015).xcarchive`. The checklist below applies to it.
 
 ### Physical iPhone test checklist
-To install the archive: Xcode, Window, Organizer, select 2.0.0 (202611262226), Distribute App, then either Debugging (install the exported app from the Devices window; Sentry reports it as `development`) or TestFlight (Sentry reports `testflight`).
+To install the archive: Xcode, Window, Organizer, select 2.0.0 (202612011715), Distribute App, then either Debugging (install the exported app from the Devices window; Sentry reports it as `development`) or TestFlight (Sentry reports `testflight`).
 
-1. **First launch.** A fresh install opens on sign-in. After signing in, Today greets you by name. At most one older celebration appears.
+1. **First launch.** A fresh install opens on sign-in. After signing in, Today greets you by name. Only unseen celebrations from the past 48 hours are eligible.
 2. **Sign-in.** Email and Sign in with Apple both reach Today; sign out and back in.
 3. **A chat message.** A reply arrives, and Chat shows how many free messages are left.
 4. **A crisis phrase.** A message about wanting to hurt yourself brings up the crisis resources, with working call and text actions (do not place the call).
 5. **The SOS sheet.** The lifepreserver opens SOS from Today and from Chat; every action is present and readable.
 6. **Voice mode.** The orb shows color and motion; a spoken question gets a spoken reply; ending the call leaves its text in the conversation.
-7. **Coping kit to completion.** Known: no screen links to coping kits in this build (or in 1.0.5). Skip, and note it.
+7. **Coping kit to completion.** Open Explore → Practices → Coping kits, start a free kit, leave and resume it, then finish and confirm the result survives relaunch.
 8. **A celebration.** Finishing a quest or exercise shows a colorful celebration; with Reduce Motion on, nothing loops.
 9. **Habit with a reminder.** Create one a few minutes ahead, close and reopen the app, confirm it kept the time, and wait for the notification at that local time.
-10. **Buddy invite by text and by email.** Messages and Mail open prefilled with the code and link; "Invite sent" appears only after sending; cancelling offers to share the code. Entering a friend's code links both of you. The `/buddy/<code>` page is not live until the site deploy.
+10. **Buddy invite by text and by email.** Messages and Mail open prefilled with the stored invite code and MindFriend’s App Store download link; "Invite sent" appears only after sending; cancelling offers to share the code. Entering a friend's code links both of you.
 11. **No Night Owl in the evening.** After launch (which saves the phone's time zone), an activity before midnight does not award Night Owl.
 12. **Sandbox purchase and restore.** With a sandbox Apple Account, buy a plan; Premium unlocks. Delete and reinstall, then Restore Purchases; Premium returns.
 13. **Paywall.** Opening a Premium feature shows the paywall with the plans and prices; closing it returns to where you were.
