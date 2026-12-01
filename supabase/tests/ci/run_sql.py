@@ -29,6 +29,8 @@ SUITES = (
     "therapist_invitations.sql",
     "therapy_connection_writes.sql",
     "therapist_record_writes.sql",
+    "coping_kit_tracking.sql",
+    "coping_kit_concurrency.sql",
 )
 
 

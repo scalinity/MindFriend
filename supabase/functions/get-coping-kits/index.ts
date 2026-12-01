@@ -10,6 +10,7 @@ interface CopingKitResponse {
   title: string;
   description: string;
   context_tag: string;
+  steps: unknown[];
   steps_count: number;
   estimated_minutes: number;
   is_premium: boolean;
@@ -22,6 +23,7 @@ interface CopingKitResponse {
 }
 
 interface ActiveProgressResponse {
+  id: string;
   kit_id: string;
   kit_title: string;
   current_step_index: number;
@@ -117,17 +119,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
       (activeProgress ?? []).map((p) => [p.kit_id, p]),
     );
 
-    // Fetch kit details for active progress
-    const progressKitIds = Array.from(progressMap.keys());
-    let progressKits: { id: string; title: string; steps: unknown }[] = [];
-    if (progressKitIds.length > 0) {
-      const { data } = await supabase
-        .from("coping_kits")
-        .select("id, title, steps")
-        .in("id", progressKitIds);
-      progressKits = data ?? [];
+    // A filtered catalog may omit kits that still have saved progress.
+    const progressKitsMap = new Map<string, { id: string; title: string; steps: unknown }>((kits ?? []).map((kit) => [kit.id, kit]));
+    const missingIds = [...progressMap.keys()].filter((id) => !progressKitsMap.has(id));
+    if (missingIds.length > 0) {
+      const { data, error } = await supabase.from("coping_kits")
+        .select("id, title, steps").in("id", missingIds);
+      if (error || data?.length !== missingIds.length) {
+        return CommonErrors.internalError(corsHeaders);
+      }
+      for (const kit of data) progressKitsMap.set(kit.id, kit);
     }
-    const progressKitsMap = new Map(progressKits.map((pk) => [pk.id, pk]));
 
     // Build response
     const kitsResponse: CopingKitResponse[] = (kits ?? []).map((kit) => {
@@ -138,6 +140,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         title: kit.title,
         description: kit.description,
         context_tag: kit.context_tag,
+        steps: Array.isArray(kit.steps) ? kit.steps : [],
         steps_count: Array.isArray(kit.steps) ? kit.steps.length : 0,
         estimated_minutes: kit.estimated_minutes,
         is_premium: kit.is_premium,
@@ -160,16 +163,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return new Date(p.expires_at) > new Date();
       })
       .map(([kitId, progress]) => {
-        const kit = progressKitsMap.get(kitId);
+        const kit = progressKitsMap.get(kitId)!;
         const totalSteps =
-          kit && Array.isArray(kit.steps) ? kit.steps.length : 0;
+          Array.isArray(kit.steps) ? kit.steps.length : 0;
         const remainingSteps = totalSteps - progress.current_step_index;
         // Estimate 2 minutes per remaining step
         const minutesRemaining = Math.max(1, remainingSteps * 2);
 
         return {
+          id: progress.id,
           kit_id: kitId,
-          kit_title: kit?.title ?? "Unknown Kit",
+          kit_title: kit.title,
           current_step_index: progress.current_step_index,
           total_steps: totalSteps,
           minutes_remaining: minutesRemaining,
