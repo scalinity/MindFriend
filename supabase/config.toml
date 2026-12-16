@@ -101,6 +101,12 @@ verify_jwt = false  # Cron job, uses service role key internally
 [functions.calculate-debt-score]
 verify_jwt = false  # Cron job, uses service role key internally
 
+[functions.aggregate-efficacy-profiles]
+verify_jwt = false  # Validates X-Cron-Secret in the handler
+
+[functions.predict-mood]
+verify_jwt = false  # Validates X-Cron-Secret in the handler
+
 [functions.generate-recovery-program]
 verify_jwt = false  # Verified internally in function code
 
