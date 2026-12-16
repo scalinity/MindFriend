@@ -5,6 +5,8 @@ import {
 } from "../_shared/email-utils.ts";
 import { getMoodTrendMessage } from "../_shared/notification-utils.ts";
 import { isAuthorizedCronRequest } from "../_shared/auth.ts";
+import { localDate } from "../_shared/local-time.ts";
+import { readPostgrestPages } from "../_shared/read-postgrest-pages.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -20,25 +22,25 @@ Deno.serve(async (req: Request) => {
   try {
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
     const weekStart = getCurrentWeekStart();
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekEnd.getDate() + 6);  // End on Sunday, not Monday (off-by-one fix)
-    weekEnd.setHours(23, 59, 59, 999);  // Set to end of day
+    const nextWeek = new Date(weekStart);
+    nextWeek.setDate(nextWeek.getDate() + 7);
+    const weekZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const weekStartDate = localDate(weekZone, weekStart);
+    const nextWeekDate = localDate(weekZone, nextWeek);
 
     console.log(
-      `Starting weekly summary generation for week: ${weekStart.toISOString()} to ${weekEnd.toISOString()}`,
+      `Starting weekly summary generation for week: ${weekStartDate}`,
     );
 
-    const { data: preferences, error: prefError } = await supabase
+    const preferences = await readPostgrestPages((from, to) => supabase
       .from("email_preferences")
       .select("user_id, timezone, preferred_send_hour")
       .eq("weekly_summary", true)
-      .is("unsubscribed_at", null);
+      .is("unsubscribed_at", null)
+      .order("user_id")
+      .range(from, to));
 
-    if (prefError) {
-      throw prefError;
-    }
-
-    if (!preferences || preferences.length === 0) {
+    if (preferences.length === 0) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -61,37 +63,42 @@ Deno.serve(async (req: Request) => {
 
       // Fetch batch data
       const [
-        { data: batchQuests, error: questsError },
-        { data: batchMoods, error: moodsError },
-        { data: batchExercises, error: exercisesError },
+        batchQuests,
+        batchMoods,
+        batchExercises,
         { data: batchProfiles, error: profilesError },
       ] = await Promise.all([
-        supabase
+        readPostgrestPages((from, to) => supabase
           .from("quests")
           .select("user_id, status, quest_templates(title)")
           .in("user_id", batchUserIds)
           .gte("created_at", weekStart.toISOString())
-          .lte("created_at", weekEnd.toISOString()),
-        supabase
+          .lt("created_at", nextWeek.toISOString())
+          .order("id")
+          .range(from, to)),
+        readPostgrestPages((from, to) => supabase
           .from("moods")
           .select("user_id, local_date, mood_score")
           .in("user_id", batchUserIds)
-          .gte("local_date", weekStart.toISOString().split("T")[0])
-          .lte("local_date", weekEnd.toISOString().split("T")[0])
-          .order("local_date"),
-        supabase
+          .gte("local_date", weekStartDate)
+          .lt("local_date", nextWeekDate)
+          .order("local_date")
+          .order("id")
+          .range(from, to)),
+        readPostgrestPages((from, to) => supabase
           .from("exercise_sessions")
           .select("user_id, completed_at")
           .in("user_id", batchUserIds)
           .gte("completed_at", weekStart.toISOString())
-          .lte("completed_at", weekEnd.toISOString()),
+          .lt("completed_at", nextWeek.toISOString())
+          .order("id")
+          .range(from, to)),
         supabase
           .from("profiles")
           .select("id, display_name, current_streak_days")
           .in("id", batchUserIds),
       ]);
-      const batchError = questsError || moodsError || exercisesError || profilesError;
-      if (batchError) throw batchError;
+      if (profilesError) throw profilesError;
 
       // Build Maps for O(1) lookup (fixes O(n²) performance bug)
       const userQuestsMap = new Map<string, any[]>();
@@ -130,7 +137,7 @@ Deno.serve(async (req: Request) => {
           [key: string]: { completed: number; total: number };
         } = {};
         questsForUser.forEach((q: any) => {
-          const title = q.quest_templates?.title ?? "Quest";
+          const title = q.quest_templates?.title?.trim() || "Quest";
           if (!questStats[title]) {
             questStats[title] = { completed: 0, total: 0 };
           }
@@ -166,8 +173,8 @@ Deno.serve(async (req: Request) => {
           user_id: pref.user_id,
           email_type: "weekly_summary",
           payload: {
-            userName: profile.display_name || "there",
-            weekStartDate: weekStart.toISOString().split("T")[0],
+            userName: profile.display_name?.trim() || "there",
+            weekStartDate,
             quests: questArray,
             moods: moodData,
             totalStreakDays,

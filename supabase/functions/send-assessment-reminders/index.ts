@@ -6,6 +6,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { isAuthorizedCronRequest } from "../_shared/auth.ts";
 import { isInQuietHours } from "../_shared/notification-utils.ts";
+import { readPostgrestPages } from "../_shared/read-postgrest-pages.ts";
 
 interface ReminderSettings {
   user_id: string;
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
     let remindersSkipped = 0;
 
     // Only the assessment template has a direct relationship to the schedule.
-    const { data: dueAssessments, error: fetchError } = await supabaseAdmin
+    const dueAssessments = await readPostgrestPages((from, to) => supabaseAdmin
       .from("assessment_schedule")
       .select(
         `
@@ -65,17 +66,11 @@ Deno.serve(async (req) => {
       )
       .eq("enabled", true)
       .eq("reminder_sent", false)
-      .lte("next_due_at", now.toISOString());
+      .lte("next_due_at", now.toISOString())
+      .order("id")
+      .range(from, to));
 
-    if (fetchError) {
-      console.error("Error fetching due assessments:", fetchError);
-      return new Response(
-        JSON.stringify({ error: "Failed to fetch due assessments" }),
-        { status: 500, headers },
-      );
-    }
-
-    if (!dueAssessments || dueAssessments.length === 0) {
+    if (dueAssessments.length === 0) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -118,11 +113,16 @@ Deno.serve(async (req) => {
       const assessmentCode = (schedule.assessment_templates as any)?.code || "";
       const assessmentName =
         (schedule.assessment_templates as any)?.name || "wellness check-in";
-      const displayName = profilesByUser.get(userId)?.split(" ")[0] || "there";
+      if (!profilesByUser.has(userId)) {
+        console.log(`User ${userId.substring(0, 8)}...: profile missing`);
+        remindersSkipped++;
+        continue;
+      }
+      const displayName = profilesByUser.get(userId)?.trim().split(/\s+/)[0] || "there";
       const settings = settingsByUser.get(userId);
 
       // Check if reminders are enabled
-      if (!profilesByUser.has(userId) || !settings?.reminders_enabled) {
+      if (!settings?.reminders_enabled) {
         console.log(`User ${userId.substring(0, 8)}...: reminders disabled`);
         remindersSkipped++;
         continue;
