@@ -28,12 +28,9 @@ Deno.serve(async (req: Request) => {
       `Starting weekly summary generation for week: ${weekStart.toISOString()} to ${weekEnd.toISOString()}`,
     );
 
-    // Batch fetch: preferences with profiles
-    const { data: prefWithProfiles, error: prefError } = await supabase
+    const { data: preferences, error: prefError } = await supabase
       .from("email_preferences")
-      .select(
-        "user_id, timezone, preferred_send_hour, profiles(id, email, full_name)",
-      )
+      .select("user_id, timezone, preferred_send_hour")
       .eq("weekly_summary", true)
       .is("unsubscribed_at", null);
 
@@ -41,7 +38,7 @@ Deno.serve(async (req: Request) => {
       throw prefError;
     }
 
-    if (!prefWithProfiles || prefWithProfiles.length === 0) {
+    if (!preferences || preferences.length === 0) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -52,39 +49,36 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const userIds = prefWithProfiles.map((p: any) => p.user_id);
-    console.log(`Found ${userIds.length} users for weekly summary`);
+    console.log(`Found ${preferences.length} users for weekly summary`);
 
-    // Paginate to prevent memory explosion (process 1000 users at a time)
-    const BATCH_SIZE = 1000;
+    const BATCH_SIZE = 100;
     let totalQueued = 0;
     let totalErrors = 0;
 
-    for (let offset = 0; offset < userIds.length; offset += BATCH_SIZE) {
-      const batchUserIds = userIds.slice(offset, offset + BATCH_SIZE);
-      console.log(
-        `Processing batch: ${offset + 1}-${Math.min(offset + BATCH_SIZE, userIds.length)} of ${userIds.length}`
-      );
+    for (let offset = 0; offset < preferences.length; offset += BATCH_SIZE) {
+      const batchPreferences = preferences.slice(offset, offset + BATCH_SIZE);
+      const batchUserIds = batchPreferences.map((preference) => preference.user_id);
 
       // Fetch batch data
       const [
-        { data: batchQuests },
-        { data: batchMoods },
-        { data: batchExercises },
-        { data: batchStreaks },
+        { data: batchQuests, error: questsError },
+        { data: batchMoods, error: moodsError },
+        { data: batchExercises, error: exercisesError },
+        { data: batchProfiles, error: profilesError },
       ] = await Promise.all([
         supabase
           .from("quests")
-          .select("user_id, template_name, completed")
+          .select("user_id, status, quest_templates(title)")
           .in("user_id", batchUserIds)
           .gte("created_at", weekStart.toISOString())
           .lte("created_at", weekEnd.toISOString()),
         supabase
           .from("moods")
-          .select("user_id, recorded_at, mood, intensity")
+          .select("user_id, local_date, mood_score")
           .in("user_id", batchUserIds)
-          .gte("recorded_at", weekStart.toISOString())
-          .lte("recorded_at", weekEnd.toISOString()),
+          .gte("local_date", weekStart.toISOString().split("T")[0])
+          .lte("local_date", weekEnd.toISOString().split("T")[0])
+          .order("local_date"),
         supabase
           .from("exercise_sessions")
           .select("user_id, completed_at")
@@ -92,10 +86,12 @@ Deno.serve(async (req: Request) => {
           .gte("completed_at", weekStart.toISOString())
           .lte("completed_at", weekEnd.toISOString()),
         supabase
-          .from("user_profiles")
-          .select("user_id, current_streak_days")
-          .in("user_id", batchUserIds),
+          .from("profiles")
+          .select("id, display_name, current_streak_days")
+          .in("id", batchUserIds),
       ]);
+      const batchError = questsError || moodsError || exercisesError || profilesError;
+      if (batchError) throw batchError;
 
       // Build Maps for O(1) lookup (fixes O(n²) performance bug)
       const userQuestsMap = new Map<string, any[]>();
@@ -116,18 +112,12 @@ Deno.serve(async (req: Request) => {
         userExercisesMap.get(e.user_id)!.push(e);
       });
 
-      const streaksMap = new Map<string, number>();
-      (batchStreaks || []).forEach((s: any) => {
-        streaksMap.set(s.user_id, s.current_streak_days);
-      });
+      const profilesByUser = new Map((batchProfiles || []).map((profile) => [profile.id, profile]));
 
       // Process batch
       const queueEntries: any[] = [];
-      // CRITICAL FIX: Filter to batch subset BEFORE iterating to prevent O(n²) complexity
-      const batchPreferences = prefWithProfiles.filter(p => batchUserIds.includes(p.user_id));
-      
       for (const pref of batchPreferences) {
-        const profile = (pref as any).profiles?.[0];
+        const profile = profilesByUser.get(pref.user_id);
         if (!profile) continue;
 
         // Get data from Maps (O(1) lookup)
@@ -140,12 +130,13 @@ Deno.serve(async (req: Request) => {
           [key: string]: { completed: number; total: number };
         } = {};
         questsForUser.forEach((q: any) => {
-          if (!questStats[q.template_name]) {
-            questStats[q.template_name] = { completed: 0, total: 0 };
+          const title = q.quest_templates?.title ?? "Quest";
+          if (!questStats[title]) {
+            questStats[title] = { completed: 0, total: 0 };
           }
-          questStats[q.template_name].total++;
-          if (q.completed) {
-            questStats[q.template_name].completed++;
+          questStats[title].total++;
+          if (q.status === "completed") {
+            questStats[title].completed++;
           }
         });
 
@@ -157,12 +148,12 @@ Deno.serve(async (req: Request) => {
 
         // Format mood data
         const moodData = (moodsForUser || []).map((m: any) => ({
-          date: m.recorded_at.split("T")[0],
-          mood: m.mood,
-          intensity: m.intensity,
+          date: m.local_date,
+          mood: `${m.mood_score}/10`,
+          intensity: m.mood_score,
         }));
 
-        const totalStreakDays = streaksMap.get(pref.user_id) || 0;
+        const totalStreakDays = profile.current_streak_days ?? 0;
         const exercisesCompleted = exercisesForUser.length;
 
         // Calculate scheduled send time
@@ -174,8 +165,8 @@ Deno.serve(async (req: Request) => {
         queueEntries.push({
           user_id: pref.user_id,
           email_type: "weekly_summary",
-          template_version: "v1",
           payload: {
+            userName: profile.display_name || "there",
             weekStartDate: weekStart.toISOString().split("T")[0],
             quests: questArray,
             moods: moodData,
@@ -186,11 +177,10 @@ Deno.serve(async (req: Request) => {
           scheduled_for: scheduledFor.toISOString(),
           retry_count: 0,
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         });
 
         // Send weekly summary push notification
-        const completedQuests = questsForUser.filter((q: any) => q.completed).length;
+        const completedQuests = questsForUser.filter((q: any) => q.status === "completed").length;
         // Calculate simple mood trend from moodData
         let moodTrend: string | null = null;
         let avgMood: number | null = null;
@@ -275,7 +265,7 @@ Deno.serve(async (req: Request) => {
         message: "Weekly summaries queued",
         queued: totalQueued,
         errors: totalErrors,
-        totalUsers: prefWithProfiles.length,
+        totalUsers: preferences.length,
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
