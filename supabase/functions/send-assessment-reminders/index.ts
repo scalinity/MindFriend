@@ -6,21 +6,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.118.0";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { isAuthorizedCronRequest } from "../_shared/auth.ts";
 import { isInQuietHours } from "../_shared/notification-utils.ts";
+import { readPostgrestPages } from "../_shared/read-postgrest-pages.ts";
 
-interface DueAssessment {
-  schedule_id: string;
+interface ReminderSettings {
   user_id: string;
-  assessment_template_id: string;
-  assessment_code: string;
-  assessment_name: string;
-  next_due_at: string;
-  last_completed_at: string | null;
   timezone: string | null;
   quiet_hours_start_local: string | null;
   quiet_hours_end_local: string | null;
   reminders_enabled: boolean;
-  display_name: string | null;
-  device_token: string | null;
 }
 
 Deno.serve(async (req) => {
@@ -60,44 +53,24 @@ Deno.serve(async (req) => {
     let remindersSent = 0;
     let remindersSkipped = 0;
 
-    // Find all assessment schedules that are due and haven't had a reminder sent
-    // Join with assessment_templates to get the code and name
-    // Join with user_settings for notification preferences
-    // Join with profiles for display name
-    // Join with device_tokens for push capability
-    const { data: dueAssessments, error: fetchError } = await supabaseAdmin
+    // Only the assessment template has a direct relationship to the schedule.
+    const dueAssessments = await readPostgrestPages((from, to) => supabaseAdmin
       .from("assessment_schedule")
       .select(
         `
         id,
         user_id,
-        assessment_template_id,
-        next_due_at,
         last_completed_at,
-        reminder_sent,
-        assessment_templates!inner(code, name),
-        profiles!inner(display_name),
-        user_settings!inner(
-          timezone,
-          quiet_hours_start_local,
-          quiet_hours_end_local,
-          reminders_enabled
-        )
+        assessment_templates!inner(code, name)
       `,
       )
       .eq("enabled", true)
       .eq("reminder_sent", false)
-      .lte("next_due_at", now.toISOString());
+      .lte("next_due_at", now.toISOString())
+      .order("id")
+      .range(from, to));
 
-    if (fetchError) {
-      console.error("Error fetching due assessments:", fetchError);
-      return new Response(
-        JSON.stringify({ error: "Failed to fetch due assessments" }),
-        { status: 500, headers },
-      );
-    }
-
-    if (!dueAssessments || dueAssessments.length === 0) {
+    if (dueAssessments.length === 0) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -112,15 +85,41 @@ Deno.serve(async (req) => {
 
     console.log(`Found ${dueAssessments.length} due assessments`);
 
+    const userIds = [...new Set(dueAssessments.map((schedule) => schedule.user_id))];
+    const profilesByUser = new Map<string, string | null>();
+    const settingsByUser = new Map<string, ReminderSettings>();
+    const batchSize = 100;
+    for (let offset = 0; offset < userIds.length; offset += batchSize) {
+      const batch = userIds.slice(offset, offset + batchSize);
+      const [profiles, settings] = await Promise.all([
+        supabaseAdmin.from("profiles").select("id, display_name").in("id", batch),
+        supabaseAdmin.from("user_settings")
+          .select("user_id, timezone, quiet_hours_start_local, quiet_hours_end_local, reminders_enabled")
+          .in("user_id", batch),
+      ]);
+      if (profiles.error) throw profiles.error;
+      if (settings.error) throw settings.error;
+      for (const profile of profiles.data ?? []) {
+        profilesByUser.set(profile.id, profile.display_name);
+      }
+      for (const preference of settings.data ?? []) {
+        settingsByUser.set(preference.user_id, preference);
+      }
+    }
+
     // Process each due assessment
     for (const schedule of dueAssessments) {
       const userId = schedule.user_id;
       const assessmentCode = (schedule.assessment_templates as any)?.code || "";
       const assessmentName =
         (schedule.assessment_templates as any)?.name || "wellness check-in";
-      const displayName =
-        (schedule.profiles as any)?.display_name?.split(" ")[0] || "there";
-      const settings = schedule.user_settings as any;
+      if (!profilesByUser.has(userId)) {
+        console.log(`User ${userId.substring(0, 8)}...: profile missing`);
+        remindersSkipped++;
+        continue;
+      }
+      const displayName = profilesByUser.get(userId)?.trim().split(/\s+/)[0] || "there";
+      const settings = settingsByUser.get(userId);
 
       // Check if reminders are enabled
       if (!settings?.reminders_enabled) {
